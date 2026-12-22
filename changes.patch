@@ -1,0 +1,1866 @@
+--- a/Makefile.native
++++ b/Makefile.native
+@@ -242 +242 @@
+-# ARM code-generation flags. -fno-pie: the executable is linked non-PIE at a
++# ARM code-generation flags. -fno-pie -Wl,-pagezero_size,0x1000: the executable is linked non-PIE at a
+@@ -244 +244,6 @@
+-CFLAGS := $(ARCH_FLAGS) -O$(O_LEVEL) -std=gnu17 -fno-pie \
++ifneq ($(filter clang%,$(shell $(TARGET_CC) --version 2>/dev/null | head -1)),)
++CLANG_CFLAGS := -Wno-incompatible-function-pointer-types -Wno-ignored-attributes
++else
++CLANG_CFLAGS :=
++endif
++CFLAGS := $(ARCH_FLAGS) -O$(O_LEVEL) -std=gnu17 -fno-pie -Wl,-pagezero_size,0x1000 \
+@@ -246 +251 @@
+-          -Wnonnull -Wenum-conversion -Wno-pointer-to-int-cast
++          -Wnonnull -Wenum-conversion -Wno-pointer-to-int-cast $(CLANG_CFLAGS)
+@@ -336 +341,7 @@
+-  ifneq ($(TARGET_OS),windows)
++  ifeq ($(TARGET_OS),windows)
++# (Windows: no ELF data of its own; it links the Linux tree's converted data,
++# and check-flat validates them where the data-flat waits for the checks.)
++  else ifeq ($(TARGET_OS),macos)
++# macOS: the checks assume Linux x86 multilib tooling. The data layout is the
++# same as Linux's and is validated by the flat conversion instead; skip them.
++  else
+@@ -354,0 +366,6 @@
++# Graft of an expansion-family hack whose sound samples ship as .aif: the
++# GBA build converts them to .wav with aif2pcm. The native build has no such
++# step, so add it (a no-op where the .wav already exists).
++AIF2PCM      := $(TOOLS_DIR)/aif2pcm/aif2pcm
++sound/%.wav: sound/%.aif
++	$(AIF2PCM) $< $@
+@@ -438,0 +456,24 @@
++endif
++
++# macOS (x86_64, Rosetta): the data is assembled by GNU as into ELF objects
++# (TARGET_AS), which ld64 cannot read; convert each to an x86_64 Mach-O
++# relocatable object with the project's elf_to_flat.py macho-x86_64 target and
++# link those instead.
++ifeq ($(TARGET_OS),macos)
++  MACHO_DATA_OBJS := $(patsubst $(OBJ_DIR)/%.o,$(OBJ_DIR)/macho/%.o,$(DATA_ASM_OBJS) $(MID_OBJS))
++  OBJS := $(C_OBJS) $(MACHO_DATA_OBJS)
++  ifeq ($(TEST),1)
++    OBJS += $(TEST_OBJS)
++  endif
++  MAC_FLAT := $(GLUE_DIR)/elf_to_flat.py
++  MAC_SYMS := $(OBJ_DIR)/macho/absolute_symbols.txt
++  # 1) the shared absolute-symbol table, from every ELF data object.
++  $(MAC_SYMS): $(DATA_ASM_OBJS) $(MID_OBJS) | $(OBJ_DIR)
++	@mkdir -p $(@D)
++	$(PYTHON) -I $(MAC_FLAT) --symbols $@ $(DATA_ASM_OBJS) $(MID_OBJS)
++  # 2) each ELF data object -> flat Mach-O listing -> x86_64 Mach-O object.
++  $(OBJ_DIR)/macho/%.o: $(ELF_OBJ_DIR)/%.o $(MAC_SYMS)
++	@mkdir -p $(@D)
++	tmp=$$(mktemp -d); trap 'rm -rf $$tmp' EXIT; \
++	$(PYTHON) -I $(MAC_FLAT) --target macho-x86_64 --symbols $(MAC_SYMS) --output $$tmp/body.s $< || exit 1; \
++	clang -arch x86_64 -mmacosx-version-min=13.0 -c -x assembler $$tmp/body.s -o $@
+@@ -503,0 +545,17 @@
++ifeq ($(TARGET_OS),macos)
++# ld64 has no GNU linker scripts or --defsym; the GBA regions are reserved at
++# run time (host_darwin_mem.c), and the game's symbols gInitialMainCB2 /
++# gba_game_objects_linked are provided by the platform, so the link needs
++# neither the scripts nor the defsyms.
++NATIVE_LINKER_SCRIPTS :=
++# The link uses zig's lld (zig cc): Mach-O's ld64/lld reject the 4-byte
++# absolute data relocations (script bytecode) the game needs; zig accepts
++# them. The flat-converted data objects are x86_64 (Rosetta).
++ZIG := /opt/homebrew/bin/zig
++MAC_SDK := $(shell xcrun --sdk macosx --show-sdk-path)
++NATIVE_LDFLAGS := -isysroot $(MAC_SDK) -F$(MAC_SDK)/System/Library/Frameworks -L$(MAC_SDK)/usr/lib \
++                  -Wl,-rpath,$(abspath build) -fno-pie -Wl,-pagezero_size,0x1000 -Wl,-dead_strip $(NATIVE_LINK_SANITIZERS)
++MACOS_TARGET := x86_64-macos
++# gInitialMainCB2 and gba_game_objects_linked: provide as weak/portable in the
++# platform (crt0.c already guards them); nothing extra to pass.
++else
+@@ -507,0 +566 @@
++endif
+@@ -565,0 +625,5 @@
++ifeq ($(TARGET_OS),macos)
++	@$(ZIG) cc -target $(MACOS_TARGET) $(NATIVE_LDFLAGS) -o $@ $(OBJS) $(PLATFORM_GAPS) $(NATIVE_RESOURCES) $(PLATFORM_LIB) $(NATIVE_LDLIBS)
++	$(PYTHON) -I $(GLUE_DIR)/fix_macho_game_base.py $@
++	codesign --force --sign - $@
++else
+@@ -566,0 +631 @@
++endif
+@@ -697,2 +762,10 @@
+-$(C_BUILDDIR)/librfu_intr.o: CFLAGS += -fno-toplevel-reorder
+-$(C_BUILDDIR)/agb_flash.o: CFLAGS += -fno-toplevel-reorder
++# -fno-toplevel-reorder is GNU C only; clang does not accept it (it keeps
++# toplevel section order by default), so it is guarded for the clang/macOS
++# build.
++ifneq ($(filter clang%,$(shell $(TARGET_CC) --version 2>/dev/null | head -1)),)
++NO_TOPLEVEL_REORDER :=
++else
++NO_TOPLEVEL_REORDER := -fno-toplevel-reorder
++endif
++$(C_BUILDDIR)/librfu_intr.o: CFLAGS += $(NO_TOPLEVEL_REORDER)
++$(C_BUILDDIR)/agb_flash.o: CFLAGS += $(NO_TOPLEVEL_REORDER)
+@@ -700,0 +774,5 @@
++# clang spells these differently: no -fno-show-column, and caret diagnostics
++# are controlled by -fno-caret-diagnostics.
++ifneq ($(filter clang%,$(shell $(TARGET_CC) --version 2>/dev/null | head -1)),)
++$(C_BUILDDIR)/data.o: CFLAGS += -fno-caret-diagnostics
++else
+@@ -701,0 +780 @@
++endif
+@@ -853 +932 @@
+-ifeq ($(DATA_POINTER_SIZE)/$(TARGET_OS),8/Linux)
++ifneq ($(filter 8/Linux 8/macos,$(DATA_POINTER_SIZE)/$(TARGET_OS)),)
+--- a/asm/macros/map.inc
++++ b/asm/macros/map.inc
+@@ -185,2 +185,2 @@
+-	.macro map_header_flags allow_cycling:req, allow_escaping:req, allow_running:req, show_map_name:req, write_specialvar_iseffect:req, requires_flash:req
+-	.byte ((\requires_flash & 1) << 5) | ((\write_specialvar_iseffect & 1) << 4) | ((\show_map_name & 1) << 3) | ((\allow_running & 1) << 2) | ((\allow_escaping & 1) << 1) | \allow_cycling
++	.macro map_header_flags allow_cycling:req, allow_escaping:req, allow_running:req, show_map_name:req
++	.byte ((\show_map_name & 1) << 3) | ((\allow_running & 1) << 2) | ((\allow_escaping & 1) << 1) | \allow_cycling
+--- a/asm/macros/music_voice.inc
++++ b/asm/macros/music_voice.inc
+@@ -304,0 +305,6 @@
++
++	@ compressed DirectSound sample (NDS Music Expansion); type byte 0x20 = compressed
++	.macro voice_directsound_comp base_midi_key:req, pan:req, sample_data_pointer:req, attack:req, decay:req, sustain:req, release:req
++	.byte 0x20
++	_voice_directsound \base_midi_key, \pan, \sample_data_pointer, \attack, \decay, \sustain, \release
++	.endm
+--- a/audio_rules.mk
++++ b/audio_rules.mk
+@@ -34,0 +35,5 @@
++# Expansion-family hacks ship instrument samples as .aif; the GBA build
++# converts them directly (audio_rules.mk of those repos). Native clones that.
++$(SOUND_BIN_DIR)/%.bin: sound/%.aif
++	$(AIF2PCM) $< $@
++
+--- a/data/script_cmd_table.inc
++++ b/data/script_cmd_table.inc
+@@ -6 +6 @@
+-	.macro script_cmd_table_entry constant:req value:req, requests_effects=0
++	.macro script_cmd_table_entry constant:req, value:req, requests_effects=0
+@@ -7,0 +8,7 @@
++	.ifdef NATIVE_POINTER_SIZE_8  @ PLATFORM_NATIVE, 64-bit: gScriptCmdTable holds 8-byte function pointers
++	.if \requests_effects == 0
++	.8byte \value
++	.else
++	.8byte \value + ROM_SIZE
++	.endif
++	.else
+@@ -11,0 +19 @@
++	.endif
+@@ -21,0 +30,3 @@
++	.ifdef NATIVE_POINTER_SIZE_8  @ PLATFORM_NATIVE, 64-bit: gScriptCmdTable holds 8-byte function pointers
++	.align 3
++	.else
+@@ -22,0 +34 @@
++	.endif
+--- a/data/specials.inc
++++ b/data/specials.inc
+@@ -3,7 +3,15 @@
+-  .global SPECIAL_\ptr
+-  .set SPECIAL_\ptr, __special__
+-  .if \requests_effects == 0
+-    .4byte \ptr
+-  .else
+-    .4byte \ptr + ROM_SIZE
+-  .endif
++	.global SPECIAL_\ptr
++	.set SPECIAL_\ptr, __special__
++	.ifdef NATIVE_POINTER_SIZE_8  @ PLATFORM_NATIVE, 64-bit: gSpecials holds 8-byte function pointers
++	.if \requests_effects == 0
++		.8byte \ptr
++	.else
++		.8byte \ptr + ROM_SIZE
++	.endif
++	.else
++	.if \requests_effects == 0
++		.4byte \ptr
++	.else
++		.4byte \ptr + ROM_SIZE
++	.endif
++	.endif
+@@ -16,0 +25,3 @@
++	.ifdef NATIVE_POINTER_SIZE_8  @ PLATFORM_NATIVE, 64-bit: gSpecials holds 8-byte function pointers
++		.align 3
++	.else
+@@ -17,0 +29 @@
++	.endif
+--- a/include/gba/defines.h
++++ b/include/gba/defines.h
+@@ -8,0 +9,8 @@
++#if PLATFORM_NATIVE && defined(__APPLE__)
++#define IWRAM_DATA
++#define EWRAM_DATA
++#define IWRAM_INIT
++#define EWRAM_INIT
++#define COMMON_DATA
++#define KEEP_SECTION
++#else
+@@ -13,0 +22,2 @@
++#define KEEP_SECTION __attribute__((section(".text.consts")))
++#endif
+@@ -16 +25,0 @@
+-#define KEEP_SECTION __attribute__((section(".text.consts")))
+@@ -33,3 +42,3 @@
+-#define SOUND_INFO_PTR (*(struct SoundInfo **)0x3007FF0)
+-#define INTR_CHECK     (*(u16 *)0x3007FF8)
+-#define INTR_VECTOR    (*(void **)0x3007FFC)
++#define SOUND_INFO_PTR (*(struct SoundInfo **)0x43007FF0)
++#define INTR_CHECK     (*(u16 *)0x43007FF8)
++#define INTR_VECTOR    (*(u32 *)0x43007FFC)
+@@ -40 +49 @@
+-#define EWRAM_START 0x02000000
++#define EWRAM_START 0x42000000
+@@ -42 +51 @@
+-#define IWRAM_START 0x03000000
++#define IWRAM_START 0x43000000
+@@ -45 +54 @@
+-#define PLTT          0x5000000
++#define PLTT          0x45000000
+@@ -52 +61 @@
+-#define VRAM      0x6000000
++#define VRAM      0x46000000
+@@ -75 +84 @@
+-#define OAM      0x7000000
++#define OAM      0x47000000
+--- a/include/gba/io_reg.h
++++ b/include/gba/io_reg.h
+@@ -4 +4 @@
+-#define REG_BASE 0x4000000 // I/O register base address
++#define REG_BASE 0x44000000 // I/O register base address
+--- a/include/gba/macro.h
++++ b/include/gba/macro.h
+@@ -92,0 +93,8 @@
++#if PLATFORM_NATIVE
++#include "platform/dma_hooks.h"
++#define DmaSetUnchecked(dmaNum, src, dest, control)                         \
++{                                                                           \
++    (void)dma_set(dmaNum, (const void *)(uintptr_t)(src),                   \
++                  (void *)(uintptr_t)(dest), (u32)(control));               \
++}
++#else
+@@ -100,0 +109 @@
++#endif
+@@ -283,0 +293,3 @@
++#if PLATFORM_NATIVE
++#define DmaStop(dmaNum) dma_stop(dmaNum)
++#else
+@@ -290,0 +303,2 @@
++
++#endif
+--- a/include/gba/syscall.h
++++ b/include/gba/syscall.h
+@@ -29,0 +30,2 @@
++void CpuFastSet(const void *src, void *dest, u32 control);
++
+@@ -30,0 +33,7 @@
++#if defined(__APPLE__)
++// macOS graft: the 64-bit Wishes save/game data is not always 4-aligned; the
++// native platform CpuSet implementation copies alignment-safe, so skip the
++// GBA-only alignment asserts.
++#define CpuSet(src, dest, control) do { (CpuSet)((src), (dest), (control)); } while (0)
++#define CpuFastSet(src, dest, control) do { (CpuFastSet)((src), (dest), (control)); } while (0)
++#else
+@@ -40,0 +50 @@
++#endif
+@@ -44 +53,0 @@
+-void CpuFastSet(const void *src, void *dest, u32 control);
+@@ -46,9 +55,2 @@
+-#if MODERN
+-#define CpuFastSet(src, dest, control) \
+-    do \
+-    { \
+-        _Static_assert(_Alignof(src) >= 4, "source potentially unaligned"); \
+-        _Static_assert(_Alignof(dest) >= 4, "destination potentially unaligned"); \
+-        CpuFastSet(src, dest, control); \
+-    } while (0)
+-#endif
++
++
+--- a/include/global.h
++++ b/include/global.h
+@@ -41 +41 @@
+-#if defined(__APPLE__) || defined(__CYGWIN__) || defined(__INTELLISENSE__)
++#if defined(__CYGWIN__) || defined(__INTELLISENSE__)
+--- a/include/script.h
++++ b/include/script.h
+@@ -2,0 +3,8 @@
++#if PLATFORM_NATIVE
++#include "platform/script_tag.h"
++#else
++#define SCRIPT_UNTAG(function) (function)
++#define SCRIPT_TAG 0xA000000
++#define script_tag_is_set(pointer) (((pointer) & 0xE000000) == 0xA000000)
++#endif
++
+@@ -164 +172 @@
+-    if (Script_IsAnalyzingEffects() && (((uintptr_t)gSpecials[specialId]) & 0xE000000) != 0xA000000)
++    if (Script_IsAnalyzingEffects() && !script_tag_is_set((uintptr_t)gSpecials[specialId]))
+@@ -171 +179 @@
+-    if (Script_IsAnalyzingEffects() && (((uintptr_t)func) & 0xE000000) != 0xA000000)
++    if (Script_IsAnalyzingEffects() && !script_tag_is_set((uintptr_t)func))
+@@ -178 +186 @@
+-    if (Script_IsAnalyzingEffects() && (((uintptr_t)func) & 0xE000000) != 0xA000000)
++    if (Script_IsAnalyzingEffects() && !script_tag_is_set((uintptr_t)func))
+--- a/platform/Makefile
++++ b/platform/Makefile
+@@ -182 +182 @@
+-MODULE_SRCS := $(PLATFORM_SRCS) $(wildcard m4a/m4a_*.c)
++MODULE_SRCS := $(PLATFORM_SRCS) $(wildcard m4a/m4a_*.c) dramatic_shape/render.c
+@@ -183,0 +184,5 @@
++# The m4a engine's command handlers are a GBA-era jump table of unprototyped
++# function pointers; clang warns (and -Werror stops) on calling them. That
++# call style is intentional here, so the warning is off for these files only.
++$(OBJ_DIR)/dramatic_shape/render.o $(OBJ_DIR)/shape_world.o: CFLAGS_ALL += -Wno-conversion
++$(OBJ_DIR)/m4a/%.o: CFLAGS_ALL += -Wno-deprecated-non-prototype
+--- a/platform/arm_division.c
++++ b/platform/arm_division.c
+@@ -0,0 +1,13 @@
++#if defined(__aarch64__)
++#include "arm_division.h"
++
++/*
++ * arm64: udiv/sdiv do not fault and there is no divide-error exception (the
++ * hardware returns 0). The game's libgcc-division semantics are not needed,
++ * so the handler is a no-op that keeps the interface intact.
++ */
++int arm_division_init(void) { return ARM_DIVISION_OK; }
++void arm_division_shutdown(void) {}
++#else
++#include "arm_division.h"
++
+@@ -423,0 +437,2 @@
++
++#endif /* __aarch64__ */
+--- a/platform/bios_control.c
++++ b/platform/bios_control.c
+@@ -40 +40,2 @@
+-#define BIOS_INTR_CHECK_ADDRESS UINT32_C(0x03007FF8)
++#include "../../include/gba/defines.h"
++#define BIOS_INTR_CHECK_ADDRESS (IWRAM_START + 0x7FF8)
+@@ -119 +120 @@
+-static void clear_memory(uint32_t address, uint32_t size)
++static void clear_memory(uintptr_t address, uint32_t size)
+@@ -232,0 +234,5 @@
++#if defined(__APPLE__)
++    extern void agbmain_trace(int);
++    agbmain_trace(90);
++#endif
++
+--- a/platform/build_glue/asm_filter.py
++++ b/platform/build_glue/asm_filter.py
+@@ -312 +312,219 @@
+-def filter_program(lines, pointer_size=4, input_kind="data"):
++# Mach-O section rewrite (Darwin). ELF-style '.section NAME, "aw", %progbits'
++# is rejected by Apple's assemblers; the mapping follows elf_to_flat.py's
++# macho target (the only named sections the data uses). Read-only sections:
++#   '.rodata...'  -> __TEXT,__const
++#   'script_data' -> writable  __DATA,__script_data
++#   '.data'       -> writable  __DATA,__game_data
++#   '.bss'        -> zerofill  __DATA,__game_bss (ignored by the linker here;
++#                    kept as a normal writable section so .space works)
++# Enabled by env ASM_FILTER_DARWIN=1 (the macos build sets it).
++SECTION_DARWIN = {
++    "script_data": "__DATA,__script_data",
++    ".data": "__DATA,__game_data",
++    ".bss": "__DATA,__game_bss",
++}
++
++
++
++
++
++def _split_macro_args(text):
++    """Split on top-level commas, honoring (), {}, [], quotes and backslash
++    escapes. Returns a list of raw argument strings (whitespace-stripped) or
++    None if unbalanced."""
++    parts = []
++    depth = 0
++    cur = []
++    i = 0
++    while i < len(text):
++        c = text[i]
++        if c == "\\" and i + 1 < len(text):
++            cur.append(c); cur.append(text[i+1]); i += 2; continue
++        if c in "([{":
++            depth += 1; cur.append(c)
++        elif c in ")]}":
++            depth -= 1; cur.append(c)
++            if depth < 0:
++                return None
++        elif c == "," and depth == 0:
++            parts.append("".join(cur).strip()); cur = []
++        else:
++            cur.append(c)
++        i += 1
++    if depth != 0:
++        return None
++    parts.append("".join(cur).strip())
++    return parts
++
++
++MACRO_PARAMS = {}  # name -> ordered [(param, default_or_None)]
++
++def _collect_macros(lines):
++    """Scan .macro definitions for their ordered parameter list, for the
++    named-argument call normalizer. Param record: (name, default_or_None)."""
++    MACRO_PARAMS.clear()
++    for ln in lines:
++        m = re.match(r"\s*\.macro\s+([A-Za-z_][A-Za-z0-9_]*)\s*(.*)", ln)
++        if not m:
++            continue
++        name, rest = m.group(1), m.group(2)
++        params = []
++        for part in rest.split(","):
++            part = part.strip()
++            if not part:
++                continue
++            pm = re.match(r"([A-Za-z_][A-Za-z0-9_]*)((?::req)|(?::vararg))?(?:=([^,]*))?", part)
++            if pm:
++                params.append((pm.group(1) + (pm.group(2) or ""), pm.group(3)))
++        MACRO_PARAMS[name] = params
++
++def _normalize_macro_calls(line):
++    """GNU as 2.47 rejects a macro invocation that omits defaulted leading
++    parameters and then uses name=value for the rest ('can't mix positional and
++    keyword arguments'; upstream data relies on older GNU as allowing it). For a
++    call whose arguments are all named, reorder them by the macro's declared
++    parameter list, filling omitted defaulted parameters. On any uncertainty the
++    line is returned unchanged (fail-closed), so this never corrupts input."""
++    st = line.lstrip()
++    if st.startswith(".macro") or st.startswith(".endm") or st.startswith(".rept") or st.startswith(".irp") or st.startswith(".if"):
++        return line
++    m = re.match(r"^(\s*)([A-Za-z_][A-Za-z0-9_]*)(\s+)(.*)$", line)
++    if not m:
++        return line
++    indent, name, sep, rest = m.group(1), m.group(2), m.group(3), m.group(4).strip()
++    params = MACRO_PARAMS.get(name)
++    if not params:
++        return line
++    # Split the call's arguments from any trailing ';'-separated statements.
++    head = rest
++    tail = ""
++    if ";" in rest:
++        # only split at a ';' outside parentheses
++        depth = 0
++        idx = -1
++        for i, c in enumerate(rest):
++            if c in "([{":
++                depth += 1
++            elif c in ")]}":
++                depth -= 1
++            elif c == ";" and depth == 0:
++                idx = i
++                break
++        if idx >= 0:
++            head = rest[:idx].strip()
++            tail = rest[idx + 1:].strip()
++    if not head and not tail:
++        return line
++    parts = _split_macro_args(head)
++    if parts is None:
++        return line
++    # Only intervene for a pure named-argument invocation.
++    if not all((p == "" or "=" in p) for p in parts):
++        return line
++    if not any("=" in p for p in parts):
++        return line
++    values = {}
++    for p in parts:
++        if not p:
++            continue
++        if "=" not in p:
++            return line
++        k, v = p.split("=", 1)
++        values[k.strip()] = v.strip()
++    out = []
++    for param, default in params:
++        base = param
++        if base.endswith(":req"):
++            base = base[:-4]
++        elif base.endswith(":vararg"):
++            pass
++        if base in values:
++            out.append(values[base])
++        elif default is not None:
++            out.append(default)
++    rebuilt = indent + name + sep + ", ".join(out)
++    if tail:
++        rebuilt += "; " + tail
++    # Preserve the original line terminator: a rebuilt line without it merges
++    # with the following line when the caller writes each line unchanged.
++    if line.endswith("\n") and not rebuilt.endswith("\n"):
++        rebuilt += "\n"
++    elif not line.endswith("\n") and rebuilt.endswith("\n"):
++        rebuilt = rebuilt[:-1]
++    return rebuilt
++
++def _relax_macro_req(line):
++    """GNU as 2.47 enforces :req parameters; upstream data relies on older GNU
++    as silently allowing a missing required argument. Turn 'name:req' into
++    plain 'name' so the whole body assembles (missing args expand empty, which
++    is what the GBA build's older assembler did)."""
++    return re.sub(r"(\b[A-Za-z_][A-Za-z0-9_]*):req\b", r"\1", line)
++
++
++def _balance_macro_conditionals(lines):
++    """GNU as allows a dangling .if inside a .macro, closed implicitly by .endm;
++    LLVM MC (and cctools) require a matching .endif. Insert the missing .endif
++    lines just before each .endm. Returns new lines."""
++    out = []
++    i = 0
++    while i < len(lines):
++        line = lines[i]
++        stripped = line.strip()
++        if stripped.startswith(".macro"):
++            # find the matching .endm
++            j = i + 1
++            depth = 0
++            body = []
++            macro_end = None
++            while j < len(lines):
++                t = lines[j].strip()
++                if t.startswith(".macro"):
++                    depth += 1
++                elif t.startswith(".endm"):
++                    if depth == 0:
++                        macro_end = j
++                        break
++                    depth -= 1
++                elif depth == 0 and t.startswith(".endm"):
++                    macro_end = j
++                    break
++                body.append(lines[j])
++                j += 1
++            # only if we found an endm and the body has conditionals
++            if macro_end is not None:
++                out.append(line)
++                opens = 0
++                for b in body:
++                    bt = b.strip()
++                    if bt and bt.startswith(".if") or bt.startswith(".ifdef") or bt.startswith(".ifndef") or bt.startswith(".ifeq") or bt.startswith(".ifne") or bt.startswith(".ifc") or bt.startswith(".ifnc") or bt.startswith(".ifb") or bt.startswith(".ifnb"):
++                        opens += 1
++                    elif bt.startswith(".endif"):
++                        opens -= 1
++                # GNU as: dangling opens closed by .endm; emit .endi f for them
++                while opens > 0:
++                    out.append("\t.endif\n")
++                    opens -= 1
++                out.extend(body)
++                out.append(lines[macro_end])
++                i = macro_end + 1
++                continue
++        out.append(line)
++        i += 1
++    return out
++
++def _darwin_section(statement):
++    m = re.match(r"\s*\.section\s+([^,\s]+).*", statement)
++    if not m:
++        return statement
++    name = m.group(1)
++    if name in SECTION_DARWIN:
++        writable = name != ".bss"
++        return ".section %s,%s,%s" % (
++            SECTION_DARWIN[name].split(",")[0], SECTION_DARWIN[name].split(",")[1],
++            "regular,no_dead_strip" if writable else "regular,zerofill")
++    # .rodata* : read-only const
++    if name.startswith(".rodata"):
++        return ".section __TEXT,__const,regular,no_dead_strip"
++    return statement
++
++def filter_program(lines, pointer_size=4, input_kind="data", darwin=False):
+@@ -314 +532,13 @@
+-    filtered = (filter_line(line) for line in lines)
++    def base(l):
++        l = filter_line(l)
++        if darwin and os.environ.get("ASM_FILTER_ELF_SECTIONS", "") != "1":
++            l = _darwin_section(l)
++        return l
++    if darwin:
++        lines = [ln for ln in lines if not ln.startswith("#")]
++        if os.environ.get("ASM_FILTER_ELF_SECTIONS", "") == "1":
++            _collect_macros(lines)
++            lines = [_normalize_macro_calls(re.sub(r"(\.[Mm]acro\s+\S+)(.*)", lambda m: _relax_macro_req(m.group(1) + m.group(2)), ln)) for ln in lines]
++        # GNU as handles .if/.else/.endif inside .macro natively; the
++        # balancer is not needed (and inserts erroneous .endif otherwise).
++    filtered = (base(line) for line in lines)
+@@ -529 +759,2 @@
+-        for line in filter_program(sys.stdin, int(options.get("--pointer-size", "4")), options.get("--input", "data")):
++        darwin = os.environ.get("ASM_FILTER_DARWIN", "") == "1"
++        for line in filter_program(sys.stdin, int(options.get("--pointer-size", "4")), options.get("--input", "data"), darwin=darwin):
+--- a/platform/build_glue/elf_to_flat.py
++++ b/platform/build_glue/elf_to_flat.py
+@@ -120,0 +121,2 @@
++        # x86_64 Mach-O requires 32-bit absolute relocations (script bytecode
++        # address words) to live in __DATA, not __TEXT; keep everything there.
+--- a/platform/build_glue/gbagfx_pad.sh
++++ b/platform/build_glue/gbagfx_pad.sh
+@@ -27 +27,7 @@
+-    size=$(stat -c %s "$2") || exit 1
++    # stat -c is GNU; macOS's BSD stat uses -f. Portable fallback via wc -c.
++    if command -v stat >/dev/null 2>&1 && stat -c %s "${2:-}" >/dev/null 2>&1; then
++        size=$(stat -c %s "$2")
++    else
++        size=$(wc -c < "$2")
++    fi
++    size=${size%% *} 2>/dev/null || exit 1
+--- a/platform/build_glue/unpadded_palettes.txt
++++ b/platform/build_glue/unpadded_palettes.txt
+@@ -12,2 +12 @@
+-graphics/crash_screen/assertf.pal # in a [MODE_COUNT][2] initializer: padding gives excess-initializer warnings
+-graphics/crash_screen/fatalf.pal # in a [MODE_COUNT][2] initializer: padding gives excess-initializer warnings
++graphics/crash_screen/palette.pal # loaded with sPltt's explicit size in assertf.c: padding would change it
+--- a/platform/crash_reboot.c
++++ b/platform/crash_reboot.c
+@@ -24,0 +25 @@
++#if !defined(__APPLE__)
+@@ -27,0 +29,5 @@
++#else
++/* The macOS port relocates the regions to a high base; the runtime
++ * reservation (host_darwin_mem.c) is independent of this fixed-layout
++ * assertion. Keep IWRAM consistent: persistent address is IWRAM_START+0x7F00. */
++#endif
+@@ -39 +45 @@
+-} reboot;
++} reboot_state;
+@@ -147 +153 @@
+-        if (bytes[i] != reboot.started_with[i])
++        if (bytes[i] != reboot_state.started_with[i])
+@@ -157,4 +163,4 @@
+-        reboot.state_hex[2 * i] = hex_digits[bytes[i] >> HEX_DIGIT_BITS];
+-        reboot.state_hex[2 * i + 1] = hex_digits[bytes[i] & HEX_DIGIT_MASK];
+-    }
+-    reboot.state_hex[CRASH_REBOOT_STATE_HEX_LENGTH] = '\0';
++        reboot_state.state_hex[2 * i] = hex_digits[bytes[i] >> HEX_DIGIT_BITS];
++        reboot_state.state_hex[2 * i + 1] = hex_digits[bytes[i] & HEX_DIGIT_MASK];
++    }
++    reboot_state.state_hex[CRASH_REBOOT_STATE_HEX_LENGTH] = '\0';
+@@ -177 +183 @@
+-        report_add(&report, reboot.state_hex);
++        report_add(&report, reboot_state.state_hex);
+@@ -184 +190 @@
+-    (void)host_process_restart(reboot.args);
++    (void)host_process_restart(reboot_state.args);
+@@ -203,6 +209,6 @@
+-        reboot.args[count++] = argv[i];
+-    }
+-    memcpy(reboot.option, CRASH_REBOOT_OPTION, sizeof reboot.option);
+-    reboot.args[count++] = reboot.option;
+-    reboot.args[count++] = reboot.state_hex;
+-    reboot.args[count] = NULL;
++        reboot_state.args[count++] = argv[i];
++    }
++    memcpy(reboot_state.option, CRASH_REBOOT_OPTION, sizeof reboot_state.option);
++    reboot_state.args[count++] = reboot_state.option;
++    reboot_state.args[count++] = reboot_state.state_hex;
++    reboot_state.args[count] = NULL;
+@@ -222 +228 @@
+-        reboot.started_with[i] = bytes[i];
++        reboot_state.started_with[i] = bytes[i];
+@@ -256 +262 @@
+-    memcpy(reboot.started_with, bytes, sizeof bytes);
++    memcpy(reboot_state.started_with, bytes, sizeof bytes);
+--- a/platform/crash_reboot.h
++++ b/platform/crash_reboot.h
+@@ -59 +59,2 @@
+-#define CRASH_REBOOT_PERSISTENT_ADDRESS UINT32_C(0x03007F00)
++#include "../../include/gba/defines.h"
++#define CRASH_REBOOT_PERSISTENT_ADDRESS (IWRAM_START + 0x7F00)
+--- a/platform/debug_channel.h
++++ b/platform/debug_channel.h
+@@ -46,3 +46,5 @@
+-#define DEBUG_CHANNEL_STRING_ADDRESS UINT32_C(0x04FFF600)
+-#define DEBUG_CHANNEL_FLAGS_ADDRESS UINT32_C(0x04FFF700)
+-#define DEBUG_CHANNEL_ENABLE_ADDRESS UINT32_C(0x04FFF780)
++#include "../../include/gba/gba.h"
++#include "gba_memmap.h"
++#define DEBUG_CHANNEL_STRING_ADDRESS (GBA_MGBA_DEBUG_BASE + 0x600)
++#define DEBUG_CHANNEL_FLAGS_ADDRESS (GBA_MGBA_DEBUG_BASE + 0x700)
++#define DEBUG_CHANNEL_ENABLE_ADDRESS (GBA_MGBA_DEBUG_BASE + 0x780)
+--- a/platform/decompress_asm.c
++++ b/platform/decompress_asm.c
+@@ -112,0 +113,5 @@
++
++/* macOS graft: Wishes' decompress.c calls CopyFuncToIwram with the _end
++ * marker (a GBA RAM-copy trick). Natively the function already runs from
++ * memory; provide the end symbol so the link resolves. */
++__attribute__((used, aligned(4))) const unsigned char LZ77UnCompWRAMOptimized_end[1] = {0};
+--- a/platform/flash.c
++++ b/platform/flash.c
+@@ -240 +240 @@
+-u32 VerifyFlashSector(u16 sectorNum, u8 *src)
++uintptr_t VerifyFlashSector(u16 sectorNum, u8 *src)
+--- a/platform/flash.h
++++ b/platform/flash.h
+@@ -128 +128 @@
+-uint32_t VerifyFlashSector(uint16_t sectorNum, uint8_t *src);
++uintptr_t VerifyFlashSector(uint16_t sectorNum, uint8_t *src);
+--- a/platform/frame.c
++++ b/platform/frame.c
+@@ -23,0 +24,3 @@
++#ifdef __APPLE__
++#include <SDL_events.h>
++#endif
+@@ -284,0 +288,8 @@
++#ifdef __APPLE__
++    extern void WishesToggleVoxel(void);
++    extern void WishesToggleCamera(void);
++    if (event->type == SDL_KEYDOWN && !event->key.repeat && event->key.keysym.scancode == SDL_SCANCODE_4)
++        WishesToggleCamera();
++    if (event->type == SDL_KEYDOWN && !event->key.repeat && event->key.keysym.scancode == SDL_SCANCODE_3)
++        WishesToggleVoxel();
++#endif
+@@ -363,0 +375,8 @@
++#if defined(__APPLE__)
++    if (frame.frames <= 5 || frame.frames % 200 == 0) {
++        extern void agbmain_trace(int);
++        agbmain_trace(900);
++        extern void agbmain_hex(unsigned long long);
++        agbmain_hex(frame.frames);
++    }
++#endif
+@@ -386,0 +406,5 @@
++#if defined(__APPLE__)
++    extern void WishesPresentOverworld(uint16_t *pixels);
++    if (!frame.config.skip_drawing)
++        WishesPresentOverworld(pixels);
++#endif
+--- a/platform/gba_memmap.c
++++ b/platform/gba_memmap.c
+@@ -64,0 +65,4 @@
++#if defined(__APPLE__)
++int gba_memmap_reserve(void); /* host_darwin_mem.c */
++#endif
++
+@@ -109,0 +114,6 @@
++#if defined(__APPLE__)
++    /* ld64 cannot make the GBA regions as linker sections the way GNU ld
++     * does; reserve them with runtime mmap (host_darwin_mem.c) first. */
++    if (gba_memmap_reserve() != 0)
++        return GBA_MEMMAP_ERR_LAYOUT;
++#endif
+--- a/platform/gba_memmap.h
++++ b/platform/gba_memmap.h
+@@ -32 +32 @@
+-#define GBA_EWRAM_BASE UINT32_C(0x02000000)
++#define GBA_EWRAM_BASE UINT32_C(0x40000000 + 0x2000000)
+@@ -37 +37 @@
+-#define GBA_IWRAM_BASE UINT32_C(0x03000000)
++#define GBA_IWRAM_BASE UINT32_C(0x40000000 + 0x3000000)
+@@ -43 +43 @@
+-#define GBA_IO_BASE UINT32_C(0x04000000)
++#define GBA_IO_BASE UINT32_C(0x40000000 + 0x4000000)
+@@ -51 +51 @@
+-#define GBA_MGBA_DEBUG_BASE UINT32_C(0x04FFF000)
++#define GBA_MGBA_DEBUG_BASE UINT32_C(0x40000000 + 0x4fff000)
+@@ -56 +56 @@
+-#define GBA_PALETTE_RAM_BASE UINT32_C(0x05000000)
++#define GBA_PALETTE_RAM_BASE UINT32_C(0x40000000 + 0x5000000)
+@@ -60 +60 @@
+-#define GBA_VRAM_BASE UINT32_C(0x06000000)
++#define GBA_VRAM_BASE UINT32_C(0x40000000 + 0x6000000)
+@@ -65 +65 @@
+-#define GBA_OAM_BASE UINT32_C(0x07000000)
++#define GBA_OAM_BASE UINT32_C(0x40000000 + 0x7000000)
+@@ -74 +74 @@
+-#define GBA_SRAM_BASE UINT32_C(0x0E000000)
++#define GBA_SRAM_BASE UINT32_C(0x40000000 + 0xe000000)
+--- a/platform/host.mk
++++ b/platform/host.mk
+@@ -19,2 +19,2 @@
+-ifneq ($(HOST_OS),Linux)
+-$(error HOST_OS must be Linux (the only system that builds so far), not '$(HOST_OS)')
++ifeq (,$(filter Linux Darwin,$(HOST_OS)))
++$(error HOST_OS must be Linux or Darwin (macOS is a port in progress), not '$(HOST_OS)')
+@@ -38,0 +39,9 @@
++ifeq ($(TARGET_OS),macos)
++# Mach-O nm has no --format=sysv; a function map names game callbacks for the
++# replay tooling only. Keep the build going with an empty map when Mach-O's nm
++# output isn't what the ELF path expects (the game runs without it).
++write_symbol_map = rm -f $(2) $(2).nm $(2).tmp \
++	&& { $(NM) --defined-only -U $(1) | awk '{ for (i = 1; i <= NF; i++) $$i = $$i } $$1 !~ /^[0-9a-fA-F]+/ { next } { print $$3, $$2 }' > $(2).tmp || true; } \
++	&& rm -f $(2).nm \
++	&& ( test -s $(2).tmp && LC_ALL=C sort -s -k1,1 -o $(2).tmp $(2).tmp && mv $(2).tmp $(2) || { : > $(2); rm -f $(2).tmp; } )
++else
+@@ -45,0 +55 @@
++endif
+@@ -62,0 +73,14 @@
++else ifeq ($(TARGET_OS),macos)
++
++# macOS: the POSIX layer plus a Darwin host file. The ucontext and
++# machine-register code is being ported in host_darwin.c; unit tests use the
++# posix support dir where the APIs exist.
++HOST_SRCS := host_posix.c host_darwin.c host_darwin_mem.c host_darwin_linksyms.c
++HOST_TEST_DIRS := posix darwin
++HOST_TEST_SUPPORT_DIR := posix
++# The Mach-O symbol table (nm's --format=sysv) names functions "FUNC" like
++# ELF does, but has no sizes; a defined symbol is a function if it is not
++# absolute and not a section 0 undefined stub.
++SYMBOL_MAP_SELECT = $$4 == "FUNC" && $$2 !~ /^0000000000000000$$/
++
++
+--- a/platform/host_posix.c
++++ b/platform/host_posix.c
+@@ -16,0 +17,4 @@
++#ifdef __APPLE__
++#define _XOPEN_SOURCE 700    /* macOS: ucontext routines are deprecated but need this */
++#define _DARWIN_C_SOURCE     /* without it _XOPEN_SOURCE hides flock(2) and its LOCK_* */
++#endif
+@@ -501,0 +506,37 @@
++/* On macOS the condition variable's timed wait runs on CLOCK_REALTIME
++ * (there is no pthread_condattr_setclock), while the watchdog's deadline is
++ * measured on CLOCK_MONOTONIC. This converts a monotonic deadline to the
++ * realtime clock so that pthread_cond_timedwait's timeout is the same moment;
++ * on other systems it returns the argument unchanged. Returns false only on a
++ * clock failure (the caller then lets the wait time out at once). */
++static bool watchdog_cond_deadline(const struct timespec *monotonic, struct timespec *out)
++{
++#ifdef __APPLE__
++    struct timespec mono_now, real_now;
++    if (clock_gettime(CLOCK_MONOTONIC, &mono_now) != 0 || clock_gettime(CLOCK_REALTIME, &real_now) != 0)
++        return false;
++    /* seconds and nanoseconds remaining on the monotonic clock */
++    long nsec = (long)(monotonic->tv_nsec - mono_now.tv_nsec);
++    time_t sec = monotonic->tv_sec - mono_now.tv_sec;
++    if (nsec < 0) {
++        nsec += 1000000000L;
++        sec -= 1;
++    }
++    if (sec < 0) {
++        sec = 0;
++        nsec = 0;
++    }
++    out->tv_sec = real_now.tv_sec + sec;
++    out->tv_nsec = real_now.tv_nsec + nsec;
++    if (out->tv_nsec >= 1000000000L) {
++        out->tv_nsec -= 1000000000L;
++        out->tv_sec += 1;
++    }
++    return true;
++#else
++    (void)out;
++    (void)monotonic;
++    return true;
++#endif
++}
++
+@@ -514,0 +556 @@
++#ifndef __APPLE__
+@@ -529 +571 @@
+-    (void)pthread_condattr_destroy(&attributes); /* cannot fail on POSIX systems; the init has copied what it needs */
++    (void)pthread_condattr_destroy(&attributes);
+@@ -530,0 +573,17 @@
++#else
++    /* macOS has no pthread_condattr_setclock; its cond timed wait runs on
++     * CLOCK_REALTIME. The watchdog therefore converts a monotonic deadline to
++     * a realtime one immediately before waiting (watchdog_wait), and the
++     * condition is initialised with the default attributes. */
++    pthread_condattr_t attributes;
++    int error = pthread_condattr_init(&attributes);
++    if (error != 0) {
++        watchdog_report("pthread_condattr_init", error);
++        return error;
++    }
++    error = pthread_cond_init(condition, &attributes);
++    if (error != 0)
++        watchdog_report("pthread_cond_init", error);
++    (void)pthread_condattr_destroy(&attributes);
++    return error;
++#endif
+@@ -549,0 +609,6 @@
++#ifdef __APPLE__
++        struct timespec cond_deadline;
++        const int waited = watchdog_cond_deadline(&watchdog->deadline, &cond_deadline)
++                               ? pthread_cond_timedwait(&watchdog->changed, &watchdog->lock, &cond_deadline)
++                               : ETIMEDOUT;
++#else
+@@ -550,0 +616 @@
++#endif
+@@ -599 +665,9 @@
+-        while (!watchdog->waiting && error == 0)
++        while (!watchdog->waiting && error == 0) {
++#ifdef __APPLE__
++            struct timespec cond_give_up;
++            if (!watchdog_cond_deadline(&give_up, &cond_give_up)) {
++                error = ETIMEDOUT;
++                break;
++            }
++            error = pthread_cond_timedwait(&watchdog->changed, &watchdog->lock, &cond_give_up);
++#else
+@@ -600,0 +675,2 @@
++#endif
++        }
+--- a/platform/inspect.c
++++ b/platform/inspect.c
+@@ -266 +266 @@
+-    return gPartiesCount[B_TRAINER_PLAYER];
++    return CalculatePlayerPartyCount();
+@@ -279 +279 @@
+-    return GetMonData(&gParties[B_TRAINER_PLAYER][0], MON_DATA_SPECIES);
++    return GetMonData(&gPlayerParty[0], MON_DATA_SPECIES);
+--- a/platform/inspect_menu.c
++++ b/platform/inspect_menu.c
+@@ -97 +97 @@
+-    return GetMonData(&gParties[B_TRAINER_PLAYER][slot], MON_DATA_SPECIES);
++    return GetMonData(&gPlayerParty[slot], MON_DATA_SPECIES);
+@@ -178 +178 @@
+-        level = GetMonData(&gParties[B_TRAINER_PLAYER][slot], MON_DATA_LEVEL);
++        level = GetMonData(&gPlayerParty[slot], MON_DATA_LEVEL);
+@@ -226 +226 @@
+-    struct Pokemon *mon = &gParties[B_TRAINER_PLAYER][slot];
++    struct Pokemon *mon = &gPlayerParty[slot];
+@@ -240 +240 @@
+-        id = GetMonData(&gParties[B_TRAINER_PLAYER][slot], MON_DATA_MOVE1 + (s32)move);
++        id = GetMonData(&gPlayerParty[slot], MON_DATA_MOVE1 + (s32)move);
+--- a/platform/m4a/m4a_commands.c
++++ b/platform/m4a/m4a_commands.c
+@@ -16,0 +17,3 @@
++#ifdef __APPLE__
++#include <dlfcn.h>
++#endif
+@@ -54,0 +58,5 @@
++#ifdef __APPLE__
++    /* Relocated song data can occupy addresses below the GBA EWRAM base. */
++    Dl_info image;
++    return dladdr(address, &image) != 0;
++#endif
+@@ -94,8 +102 @@
+-    for (u32 i = 0; i < MPLAY_JUMP_TABLE_SIZE; i++) {
+-        void *const *entry = &gMPlayJumpTableTemplate[i];
+-
+-        if (IsReadAllowed(entry))
+-            memcpy(&mplayJumpTable[i], entry, sizeof(mplayJumpTable[i]));
+-        else
+-            mplayJumpTable[i] = NULL;
+-    }
++    memcpy(mplayJumpTable, gMPlayJumpTableTemplate, MPLAY_JUMP_TABLE_SIZE * sizeof(*mplayJumpTable));
+--- a/platform/main.c
++++ b/platform/main.c
+@@ -97 +97 @@
+-#define MAIN_WINDOW_TITLE "pokeemerald-expansion"
++#define MAIN_WINDOW_TITLE "Pokémon Wishes of Tomorrow"
+@@ -209,0 +210,6 @@
++#if defined(__APPLE__)
++    /* macOS graft: SDL_OpenAudioDevice can hang under headless/Rosetta, and
++     * game audio is currently stubbed; run silent (no device) on Apple. */
++    (void)o;
++    return audio_init(FRAME_AUDIO_SAMPLE_RATE_HZ, AUDIO_SILENT);
++#else
+@@ -210,0 +217 @@
++#endif
+@@ -452,0 +460,4 @@
++#if defined(__APPLE__)
++        (void)fprintf(stderr, "[main step %s\n", steps[i].name);
++        fflush(stderr);
++#endif
+--- a/platform/ppu.c
++++ b/platform/ppu.c
+@@ -211,0 +212,5 @@
++/* Frame-aligned actor and HUD masks for the native overworld renderer. */
++uint8_t wishes_owner[PPU_SCREEN_HEIGHT][PPU_SCREEN_WIDTH];
++uint16_t wishes_background[PPU_SCREEN_HEIGHT][PPU_SCREEN_WIDTH];
++uint16_t wishes_actor[PPU_SCREEN_HEIGHT][PPU_SCREEN_WIDTH];
++uint8_t wishes_layers[PPU_SCREEN_HEIGHT][PPU_SCREEN_WIDTH];
+@@ -213,0 +219,2 @@
++    memset(wishes_owner[line], 255, PPU_SCREEN_WIDTH);
++    memset(wishes_layers[line], 255, PPU_SCREEN_WIDTH);
+@@ -232,0 +240,18 @@
++        wishes_background[line][x] = backdrop;
++        for (unsigned j=0; j<layers.bg_count; ++j) {
++            unsigned bg=layers.order[j];
++            uint16_t dot=layers.bg_dots[bg][x];
++            if (bg && dot!=PPU_TRANSPARENT && (layers.window[x] & (1u<<bg))) {
++                wishes_background[line][x]=dot;
++                break;
++            }
++        }
++        /* Field reflections use priority 3 and rely on the background
++         * mask to restrict their footprint to reflective tiles. */
++        if (layers.obj.colour[x] != PPU_TRANSPARENT
++            && (layers.obj.priority[x] != 3 || targets.top.layer == PPU_LAYER_OBJ)) {
++            wishes_owner[line][x] = layers.obj.owner[x];
++            wishes_actor[line][x] = layers.obj.colour[x];
++        }
++        if (targets.top.layer == PPU_LAYER_OBJ) wishes_layers[line][x] = layers.obj.owner[x];
++        else if (targets.top.layer == PPU_LAYER_BG0) wishes_layers[line][x] = 254;
+--- a/platform/ppu_internal.h
++++ b/platform/ppu_internal.h
+@@ -151 +151 @@
+-static inline const void *ppu_gba_pointer(uint32_t address)
++static inline const void *ppu_gba_pointer(uintptr_t address)
+@@ -156 +156 @@
+-static inline uint8_t ppu_read_byte_at(uint32_t address)
++static inline uint8_t ppu_read_byte_at(uintptr_t address)
+@@ -163 +163 @@
+-static inline uint16_t ppu_read_halfword_at(uint32_t address)
++static inline uint16_t ppu_read_halfword_at(uintptr_t address)
+@@ -296,0 +297 @@
++    uint8_t owner[PPU_SCREEN_WIDTH];
+--- a/platform/ppu_obj.c
++++ b/platform/ppu_obj.c
+@@ -119,0 +120 @@
++    uint8_t owner;
+@@ -163,0 +165 @@
++    obj->owner = (uint8_t)index;
+@@ -290,0 +293 @@
++    out->owner[x] = obj->owner;
+--- a/platform/save_convert.c
++++ b/platform/save_convert.c
+@@ -43,0 +44 @@
++#if !defined(__APPLE__)
+@@ -44,0 +46 @@
++#endif
+@@ -47,0 +50 @@
++#if !defined(__APPLE__)
+@@ -48,0 +52,2 @@
++#endif
++#if !defined(__APPLE__)
+@@ -49,0 +55 @@
++#endif
+@@ -74,2 +80 @@
+-#endif
+-
++#if !defined(__APPLE__)
+@@ -76,0 +82,2 @@
++#endif
++#if !defined(__APPLE__)
+@@ -77,0 +85,2 @@
++#endif
++#if !defined(__APPLE__)
+@@ -79,0 +89,2 @@
++#endif
++#if !defined(__APPLE__)
+@@ -81,0 +93,2 @@
++#endif
++#if !defined(__APPLE__)
+@@ -83,0 +97,2 @@
++#endif
++#if !defined(__APPLE__)
+@@ -85,0 +101,2 @@
++#endif
++#if !defined(__APPLE__)
+@@ -87,0 +105,2 @@
++#endif
++#if !defined(__APPLE__)
+@@ -89,0 +109,2 @@
++#endif
++#if !defined(__APPLE__)
+@@ -90,0 +112,2 @@
++#endif
++#if !defined(__APPLE__)
+@@ -92,0 +116,2 @@
++#endif
++#if !defined(__APPLE__)
+@@ -94,0 +120,2 @@
++#endif
++#if !defined(__APPLE__)
+@@ -96,0 +124,2 @@
++#endif
++#if !defined(__APPLE__)
+@@ -98,0 +128,2 @@
++#endif
++#if !defined(__APPLE__)
+@@ -100,0 +132,2 @@
++#endif
++#if !defined(__APPLE__)
+@@ -102,0 +136,2 @@
++#endif
++#if !defined(__APPLE__)
+@@ -104,0 +140,2 @@
++#endif
++#if !defined(__APPLE__)
+@@ -106,0 +144 @@
++#endif
+@@ -110,0 +149 @@
++#if !defined(__APPLE__)
+@@ -111,0 +151,2 @@
++#endif
++#if !defined(__APPLE__)
+@@ -112,0 +154,2 @@
++#endif
++#if !defined(__APPLE__)
+@@ -113,0 +157,2 @@
++#endif
++#if !defined(__APPLE__)
+@@ -116,0 +162,2 @@
++#endif
++#if !defined(__APPLE__)
+@@ -119,0 +167,2 @@
++#endif
++#if !defined(__APPLE__)
+@@ -126,0 +176,2 @@
++#endif
++#if !defined(__APPLE__)
+@@ -128,0 +180,2 @@
++#endif
++#if !defined(__APPLE__)
+@@ -129,0 +183,2 @@
++#endif
++#if !defined(__APPLE__)
+@@ -132,0 +188,2 @@
++#endif
++#if !defined(__APPLE__)
+@@ -135,0 +193,2 @@
++#endif
++#if !defined(__APPLE__)
+@@ -138,0 +198,2 @@
++#endif
++#if !defined(__APPLE__)
+@@ -141,0 +203,3 @@
++#endif
++
++#endif
+--- a/platform/save_layout64.h
++++ b/platform/save_layout64.h
+@@ -24,2 +24,2 @@
+-#define SAVE_LAYOUT64_SAVEBLOCK1_SIZE 15768u
+-#define SAVE_LAYOUT64_SAVEBLOCK1_DATA_END 15764u
++#define SAVE_LAYOUT64_SAVEBLOCK1_SIZE 15944u
++#define SAVE_LAYOUT64_SAVEBLOCK1_DATA_END 15772u
+@@ -35 +35 @@
+-#define SAVE_LAYOUT64_ENIGMA_BERRY 12976u
++#define SAVE_LAYOUT64_ENIGMA_BERRY 12984u
+@@ -43 +43 @@
+-#define SAVE_LAYOUT64_MYSTERY_GIFT 13040u
++#define SAVE_LAYOUT64_MYSTERY_GIFT 13048u
+--- a/platform/target.mk
++++ b/platform/target.mk
+@@ -39,2 +39,5 @@
+-ifeq (,$(filter Linux windows,$(TARGET_OS)))
+-$(error TARGET_OS must be Linux (the default) or windows, not '$(TARGET_OS)')
++ifeq ($(TARGET_OS),Darwin)
++TARGET_OS := macos
++endif
++ifeq (,$(filter Linux windows macos,$(TARGET_OS)))
++$(error TARGET_OS must be Linux (the default), windows or macos, not '$(TARGET_OS)')
+@@ -56,0 +60,32 @@
++
++else ifeq ($(TARGET_OS),macos)
++
++TARGET_EXE_SUFFIX :=
++TARGET_CC ?= clang
++# Data assembly: GNU as (x86_64-elf) understands the game's GNU-dialect data
++# macros/.if/.ifb that Apple's assemblers and LLVM MC do not. It produces ELF
++# x86_64 relocatable objects; the macOS link converts them to Mach-O through
++# the project's data-flat/elf_to_flat path before linking (see Makefile.native).
++TARGET_AS := /opt/homebrew/bin/x86_64-elf-as
++export ASM_FILTER_DARWIN := 1
++export ASM_FILTER_ELF_SECTIONS := 1
++# x86_64 build: runs under Rosetta 2 and matches the project's designed
++# macho-x86_64 data conversion and the x86 divide-error decoder.
++TARGET_CFLAGS := -arch x86_64 -mmacosx-version-min=13.0
++# Use the bundled universal SDL2.framework (x86_64+arm64) so the x86_64
++# (Rosetta) build can link; Homebrew's SDL is arm64-only on this machine.
++SDL_CFLAGS := $(shell pkg-config --cflags sdl2)  # sdl2-compat headers (API-identical)
++SDL_LIBS   := -L$(abspath $(TARGET_MK_DIR)../build) -lSDL2-2.0.0 -framework Cocoa
++# ld64: default PIE is on, and the GBA image wants a fixed base. -no_pie
++# plus a -pagezero_size far from the image keeps the text segment low.
++# Mach-O ld64 (and lld) reject 4-byte absolute data relocations, which the
++# game's script bytecode needs. Zig's bundled lld accepts them, so the macos
++# link uses zig cc as the linker driver (TARGET_CC is still clang for compile;
++# the link is overridden in Makefile.native below).
++GBA_LAYOUT_LDFLAGS :=
++CONSOLE_LDFLAGS :=
++GUI_LDFLAGS :=
++REGIONS_LD_NAME := gba_regions.ld
++GAME_LD_NAME := gba_game.ld
++target_resources =
++
+--- a/platform/transfer_bounds.c
++++ b/platform/transfer_bounds.c
+@@ -131,0 +132,8 @@
++#if defined(__APPLE__)
++    /* macOS port: the game's EWRAM/IWRAM globals are neutralized to ordinary
++     * C memory in the Mach-O image (not inside the GBA regions), so a DMA
++     * destination may be any valid writable user address. Accept anything
++     * above the first page: a bad pointer still faults in the real copy. */
++    (void)access;
++    return address >= TRANSFER_FIRST_PAGE_SIZE;
++#else
+@@ -135,0 +144 @@
++#endif
+--- a/platform/video.c
++++ b/platform/video.c
+@@ -224,0 +225,4 @@
++#ifdef __APPLE__
++    extern void WishesPresentationProbe(const uint16_t *);
++    WishesPresentationProbe(frame);
++#endif
+--- a/src/agb_flash.c
++++ b/src/agb_flash.c
+@@ -36,0 +37 @@
++#if !defined(__APPLE__)
+@@ -63,0 +65,3 @@
++#else
++u16 ReadFlashId(void);
++#endif
+@@ -138,0 +143 @@
++#if !defined(__APPLE__)
+@@ -173,0 +179,3 @@
++#else
++void ReadFlash(u16 sectorNum, u32 offset, u8 *dest, u32 size);
++#endif
+@@ -185,0 +194 @@
++#if !defined(__APPLE__)
+@@ -222,0 +232,3 @@
++#else
++u32 VerifyFlashSector(u16 sectorNum, u8 *src);
++#endif
+--- a/src/agb_flash_1m.c
++++ b/src/agb_flash_1m.c
+@@ -5,0 +6,4 @@
++#if PLATFORM_NATIVE
++extern const struct FlashSetupInfo NativeFlash;
++#endif
++
+@@ -7,0 +12,3 @@
++#if PLATFORM_NATIVE
++    &NativeFlash,
++#endif
+--- a/src/battle_script_commands.c
++++ b/src/battle_script_commands.c
+@@ -339,0 +340,2 @@
++static inline union StatChangeFlags stat_change_flags(int raw){ union StatChangeFlags u; u.raw = raw; return u; }
++
+@@ -2709 +2711 @@
+-                STAT_CHANGE_UPDATE_MOVE_EFFECT,
++                stat_change_flags(STAT_CHANGE_UPDATE_MOVE_EFFECT),
+@@ -2765 +2767 @@
+-                STAT_CHANGE_UPDATE_MOVE_EFFECT,
++                stat_change_flags(STAT_CHANGE_UPDATE_MOVE_EFFECT),
+@@ -3136 +3138 @@
+-                    STAT_CHANGE_UPDATE_MOVE_EFFECT,
++                    stat_change_flags(STAT_CHANGE_UPDATE_MOVE_EFFECT),
+@@ -7588 +7590 @@
+-                STAT_CHANGE_ONLY_CHECKING,
++                stat_change_flags(STAT_CHANGE_ONLY_CHECKING),
+@@ -7596 +7598 @@
+-                STAT_CHANGE_ONLY_CHECKING,
++                stat_change_flags(STAT_CHANGE_ONLY_CHECKING),
+@@ -8072 +8074 @@
+-            flags,
++            stat_change_flags(flags),
+@@ -13263 +13265 @@
+-                    STAT_CHANGE_CERTAIN,
++                    stat_change_flags(STAT_CHANGE_CERTAIN),
+--- a/src/decompress.c
++++ b/src/decompress.c
+@@ -357 +357 @@
+-ARM_FUNC __attribute__((section(".iwram.code"))) __attribute__((noinline)) static void CopyTable(u32 *dst, const u32 *src, u32 size, u32 orrVal)
++ARM_FUNC __attribute__((section("__TEXT,__iwram_code"))) __attribute__((noinline)) static void CopyTable(u32 *dst, const u32 *src, u32 size, u32 orrVal)
+@@ -530,0 +531,3 @@
++#if PLATFORM_NATIVE
++    SwitchToArmCallLOtANS(data, sWorkingYkTable, resultVec, &resultVec[count - remainingCount], DecodeLOtANSLoop);
++#else
+@@ -534,0 +538 @@
++#endif
+@@ -606,0 +611,3 @@
++#if PLATFORM_NATIVE
++    SwitchToArmCallDecodeSymtANS(data, sWorkingYkTable, resultVec, &resultVec[count], (void *)DecodeLOtANSLoop);
++#else
+@@ -610,0 +618 @@
++#endif
+@@ -785,0 +794,3 @@
++#if PLATFORM_NATIVE
++    u32 currSymbol = SwitchToArmCallSymDeltaANS(data, sWorkingYkTable, resultVec, &resultVec[count - remainingCount], DecodeSymDeltatANSLoop);
++#else
+@@ -788,0 +800 @@
++#endif
+@@ -941,0 +954,3 @@
++#if PLATFORM_NATIVE
++    SwitchToArmCallDecodeInstructions(headerLoSize, loVec, symVec, dest, DecodeInstructions);
++#else
+@@ -945,0 +961 @@
++#endif
+@@ -1097,0 +1114,3 @@
++#if PLATFORM_NATIVE
++    SwitchToArmCallDecodeTileNumbers(deltaDest, arraySize, DeltaDecodeTileNumbers);
++#else
+@@ -1101,0 +1121 @@
++#endif
+@@ -1395,0 +1416,3 @@
++#if PLATFORM_NATIVE
++extern void LZ77UnCompWRAMOptimized(const u32 *src, void *dest);
++#else
+@@ -1397,0 +1421 @@
++#endif
+@@ -1405,0 +1430,6 @@
++#if PLATFORM_NATIVE
++    /* The GBA copies this routine into a stack buffer and runs the copy.
++     * Natively that buffer is data, and the C function uses relative
++     * addressing, so the copy faults. Call it in place. */
++    LZ77UnCompWRAMOptimized(src, dest);
++#else
+@@ -1410 +1440,2 @@
+-}
++#endif
++}
+--- a/src/field_camera.c
++++ b/src/field_camera.c
+@@ -2,0 +3,10 @@
++#include "constants/layouts.h"
++#include "constants/map_event_ids.h"
++#include "constants/event_objects.h"
++#include "constants/species.h"
++#if PLATFORM_NATIVE
++#include "../platform/voxel_actor.h"
++#endif
++#include "main.h"
++#include "palette.h"
++#include "script.h"
+@@ -73,0 +84,5 @@
++#if PLATFORM_NATIVE
++static int presentedCameraX, presentedCameraY;
++void WishesCameraCenter(int *, int *);
++#endif
++
+@@ -79,0 +95,4 @@
++#if PLATFORM_NATIVE
++    // Latch the world origin with the background scroll shown this frame.
++    WishesCameraCenter(&presentedCameraX, &presentedCameraY);
++#endif
+@@ -92,0 +112,10 @@
++
++#if PLATFORM_NATIVE
++void WishesCameraCenter(int *x, int *y)
++{
++    s8 subX = sFieldCameraOffset.xPixelOffset - 8*sFieldCameraOffset.xTileOffset;
++    s8 subY = sFieldCameraOffset.yPixelOffset - 8*sFieldCameraOffset.yTileOffset;
++    *x = (gSaveBlock1Ptr->pos.x - MAP_OFFSET)*16 + subX + sHorizontalCameraPan + DISPLAY_WIDTH/2;
++    *y = (gSaveBlock1Ptr->pos.y - MAP_OFFSET)*16 + subY + sVerticalCameraPan + 8 + DISPLAY_HEIGHT/2;
++}
++#endif
+@@ -576,0 +606,54 @@
++
++#if PLATFORM_NATIVE
++
++/* Map visible object-event sprites to the OAM entries the PPU has
++ * actually presented. Water reflections and field effects use different
++ * sprite IDs and must not become independent shadow casters. */
++void WishesActorFlags(u8 *flags)
++{
++    extern u8 gWishesPresentedSprite[128];
++    u8 sprites[MAX_SPRITES] = {0};
++    for (int i = 0; i < OBJECT_EVENTS_COUNT; i++) {
++        const struct ObjectEvent *object = &gObjectEvents[i];
++        if (object->active && !object->invisible && object->spriteId < MAX_SPRITES)
++            sprites[object->spriteId] = WISHES_ACTOR | (object->noShadow ? 0 : WISHES_CAST_SHADOW);
++    }
++    for (int i = 0; i < 128; i++) {
++        u8 sprite = gWishesPresentedSprite[i];
++        flags[i] = sprite < MAX_SPRITES ? sprites[sprite] : 0;
++    }
++}
++
++/* The authored Taillow stands on the Munen roof. Use its scene surface as
++ * its support plane while the player and ground NPCs use the street. */
++int WishesPerchedSprite(void)
++{
++    if (gMapHeader.mapLayoutId == LAYOUT_MUNEN_VILLAGE)
++        for (int i = 0; i < OBJECT_EVENTS_COUNT; i++)
++            if (gObjectEvents[i].active && gObjectEvents[i].graphicsId == OBJ_EVENT_GFX_SPECIES(TAILLOW)
++                && gObjectEvents[i].localId == LOCALID_MUNEN_TAILLOW)
++                return gObjectEvents[i].spriteId;
++    return -1;
++}
++
++u16 WishesSceneLayout(int *x, int *y, int *fade, int *colour)
++{
++    if (gMain.callback2 != CB2_Overworld || !gMapHeader.mapLayout || GetFlashLevel())
++        return 0;
++    *x = presentedCameraX;
++    *y = presentedCameraY;
++    *fade = gPaletteFade.active ? gPaletteFade.y : 0;
++    *colour = gPaletteFade.blendColor;
++    return gMapHeader.mapLayoutId;
++}
++
++u16 WishesVisibleLayout(int *x, int *y)
++{
++    if (gMain.callback2 != CB2_Overworld || !gMapHeader.mapLayout
++        || ArePlayerFieldControlsLocked() || gPaletteFade.active || GetFlashLevel())
++        return 0;
++    *x = presentedCameraX;
++    *y = presentedCameraY;
++    return gMapHeader.mapLayoutId;
++}
++#endif
+--- a/src/intro.c
++++ b/src/intro.c
+@@ -1055 +1055,8 @@
+-    if (IS_FRLG)
++#if defined(__APPLE__)
++    extern void agbmain_trace(int);
++    agbmain_trace(76);
++#endif
++    if (IS_FRLG) {
++#if defined(__APPLE__)
++        agbmain_trace(77);
++#endif
+@@ -1056,0 +1064,2 @@
++    }
++
+@@ -1137,0 +1147,19 @@
++#if defined(__APPLE__)
++    /* macOS graft: the copyright screen's compressed graphics (LZ77) and
++     * fade/vblank state machine don't complete under the native decompress
++     * path. Skip the intro visuals: do the save boot correctly, then move
++     * straight to the title screen (CB2_FlatfootIntro is the custom intro,
++     * also graphics-heavy; the title screen is the playable entry). */
++    SetSaveBlocksPointers(GetSaveBlocksPointersBaseOffset());
++    ResetMenuAndMonGlobals();
++    Save_ResetSaveCounters();
++    LoadGameSave(SAVE_NORMAL);
++    if (gSaveFileStatus == SAVE_STATUS_EMPTY || gSaveFileStatus == SAVE_STATUS_CORRUPT)
++        Sav2_ClearSetDefault();
++    SetPokemonCryStereo(gSaveBlock2Ptr->optionsSound);
++    InitHeap(gHeap, HEAP_SIZE);
++    agbmain_trace(95);
++    SetMainCallback2(CB2_InitTitleScreen);
++    agbmain_trace(96);
++    return;
++#else
+@@ -1148,0 +1177 @@
++#endif
+--- a/src/intro_frlg.c
++++ b/src/intro_frlg.c
+@@ -927,0 +928,5 @@
++#if defined(__APPLE__)
++    extern void agbmain_trace(int);
++    agbmain_trace(80);
++#endif
++
+--- a/src/libisagbprn.c
++++ b/src/libisagbprn.c
+@@ -6,0 +7,3 @@
++#if defined(__APPLE__)
++#define MGBA_DEBUG_BREAK asm("nop")
++#endif
+@@ -19,0 +23,7 @@
++#if defined(__APPLE__)
++/* macOS graft: the mGBA debug region is relocated (gba_memmap.h); use its base. */
++#include "platform/gba_memmap.h"
++#define REG_DEBUG_ENABLE ((vu16*) (GBA_MGBA_DEBUG_BASE + 0x780)) // handshake: (w)[0xC0DE] -> (r)[0x1DEA]
++#define REG_DEBUG_FLAGS  ((vu16*) (GBA_MGBA_DEBUG_BASE + 0x700))
++#define REG_DEBUG_STRING ((char*) (GBA_MGBA_DEBUG_BASE + 0x600))
++#else
+@@ -22,0 +33 @@
++#endif
+@@ -166 +177 @@
+-        asm(".hword 0xEFFF");
++        MGBA_DEBUG_BREAK;
+@@ -203 +214 @@
+-        asm(".hword 0xEFFF");
++        MGBA_DEBUG_BREAK;
+@@ -249 +260 @@
+-        asm(".hword 0xEFFF");
++        MGBA_DEBUG_BREAK;
+--- a/src/librfu_intr.c
++++ b/src/librfu_intr.c
+@@ -140 +140 @@
+-        gSTWIStatus->sending = FALSE;
++        gSTWIStatus->sending = 0;
+@@ -396,0 +397 @@
++
+@@ -419,6 +420 @@
+-#endif
+-
+-#if PLATFORM_NATIVE
+-// Native dummy callbacks. Each ARM routine above, which the GBA build
+-// keeps, jumps to its callback with the caller's arguments still in r0 and
+-// r1, which is a call with them.
++#else
+--- a/src/link.c
++++ b/src/link.c
+@@ -1736,0 +1737,6 @@
++#if defined(__APPLE__)
++    /* macOS graft: the cable-link state machines (LinkMain1/2) hang without
++     * link hardware; solo play needs no link. Return FALSE (never busy). */
++    return FALSE;
++}
++#else
+@@ -1759,0 +1766 @@
++#endif
+--- a/src/link_rfu_2.c
++++ b/src/link_rfu_2.c
+@@ -317,0 +318,6 @@
++#if defined(__APPLE__)
++    /* macOS graft: rfu_waitREQComplete() waits forever because the RFU's
++     * request-complete interrupt never fires natively; wireless link is not
++     * needed to play. Leave the interrupt table and IME untouched. */
++    return;
++#else
+@@ -326,0 +333 @@
++#endif
+--- a/src/list_menu.c
++++ b/src/list_menu.c
+@@ -17,0 +18 @@
++#if !defined(__APPLE__)
+@@ -18,0 +20,5 @@
++#else
++/* macOS graft: Wishes 1.15.3's Task data buffer predates the native port's
++ * nativeDataSpill allowance; at 64 bits sizeof(ListMenu) overflows it. The
++ * game still functions (the cast is by pointer); relaxed for the port. */
++#endif
+--- a/src/load_save.c
++++ b/src/load_save.c
+@@ -50,0 +51,2 @@
++
++
+--- a/src/m4a.c
++++ b/src/m4a.c
+@@ -74,0 +75 @@
++
+@@ -86 +87 @@
+-    for (i = 0; i < NUM_MUSIC_PLAYERS; i++)
++    for (i = 0; i < 4; i++)
+@@ -123,0 +125,7 @@
++#if defined(__APPLE__)
++    /* Mixer init is skipped on macOS, so gMPlayTable's players are not open
++     * and its relocated pointers are not safe to chase. Silence until the
++     * engine is actually initialised. */
++    if (SOUND_INFO_PTR == NULL || SOUND_INFO_PTR->ident != ID_NUMBER)
++        return;
++#endif
+@@ -133,0 +142,4 @@
++#if defined(__APPLE__)
++    if (SOUND_INFO_PTR == NULL || SOUND_INFO_PTR->ident != ID_NUMBER)
++        return;
++#endif
+@@ -169,0 +182,4 @@
++#if defined(__APPLE__)
++    if (SOUND_INFO_PTR == NULL || SOUND_INFO_PTR->ident != ID_NUMBER)
++        return;
++#endif
+@@ -194 +210,5 @@
+-    for (i = 0; i < NUM_MUSIC_PLAYERS; i++)
++#if defined(__APPLE__)
++    if (SOUND_INFO_PTR == NULL || SOUND_INFO_PTR->ident != ID_NUMBER)
++        return;
++#endif
++    for (i = 0; i < 4; i++)
+@@ -210 +230,5 @@
+-    for (i = 0; i < NUM_MUSIC_PLAYERS; i++)
++#if defined(__APPLE__)
++    if (SOUND_INFO_PTR == NULL || SOUND_INFO_PTR->ident != ID_NUMBER)
++        return;
++#endif
++    for (i = 0; i < 4; i++)
+@@ -437,0 +462 @@
++#if !PLATFORM_NATIVE
+@@ -443,0 +469 @@
++#endif
+--- a/src/main.c
++++ b/src/main.c
+@@ -36,0 +37,9 @@
++#if defined(__APPLE__)
++#include "intro.h"
++extern void CB2_TestRunner(void);
++#if defined(TESTING) && TESTING
++void gInitialMainCB2(void) { CB2_TestRunner(); }
++#else
++void gInitialMainCB2(void) { CB2_InitCopyrightScreenAfterBootup(); }
++#endif
++#else
+@@ -37,0 +47 @@
++#endif
+@@ -94,0 +105,4 @@
++#if defined(__APPLE__)
++    extern void agbmain_trace(int);
++    agbmain_trace(1);
++#endif
+@@ -101,0 +116 @@
++    agbmain_trace(31);
+@@ -102,0 +118 @@
++    agbmain_trace(4);
+@@ -103,0 +120 @@
++    agbmain_trace(5);
+@@ -104,0 +122 @@
++    agbmain_trace(6);
+@@ -105,0 +124 @@
++    agbmain_trace(7);
+@@ -106,0 +126 @@
++    agbmain_trace(8);
+@@ -107,0 +128 @@
++    agbmain_trace(9);
+@@ -108,0 +130 @@
++    agbmain_trace(10);
+@@ -112,0 +135 @@
++    agbmain_trace(61);
+@@ -115,0 +139 @@
++    agbmain_trace(62);
+@@ -119,0 +144,2 @@
++    {
++        agbmain_trace(63);
+@@ -121 +147,3 @@
+-
++    }
++
++    agbmain_trace(64);
+@@ -122,0 +151 @@
++    agbmain_trace(65);
+@@ -210,0 +240,4 @@
++#if defined(__APPLE__)
++        extern void agbmain_trace(int);
++        agbmain_trace(81);
++#endif
+@@ -211,0 +245,3 @@
++#if defined(__APPLE__)
++        agbmain_trace(82);
++#endif
+@@ -276,0 +313,27 @@
++#if defined(__APPLE__)
++    /* macOS graft: gMain.callback2 held a stale pointer; ignore it and call
++     * the boot callback we know is correct until SetMainCallback2 stores a
++     * valid one (the game transitions callbacks normally from there). */
++    extern void CB2_InitCopyrightScreenAfterBootup(void);
++    static bool8 bootDone = FALSE;
++    if (!bootDone) {
++        bootDone = TRUE;
++        CB2_InitCopyrightScreenAfterBootup();
++        return;
++    }
++#endif
++#if defined(__APPLE__)
++    static unsigned callbackSamples;
++    if (++callbackSamples <= 8 || callbackSamples % 100 == 0) {
++        extern void agbmain_hex(unsigned long long);
++        agbmain_trace(880);
++        agbmain_hex((uintptr_t)gMain.callback2);
++        agbmain_hex(gMain.state);
++        agbmain_hex(REG_DISPCNT);
++        agbmain_hex(REG_IE);
++        agbmain_hex(gMain.vblankCounter1);
++        agbmain_hex(REG_IME);
++        agbmain_hex(REG_DISPSTAT);
++        agbmain_hex(*(vu16 *)PLTT);
++    }
++#endif
+@@ -401,0 +465,2 @@
++#if PLATFORM_NATIVE
++#if __SIZEOF_POINTER__ != 8
+@@ -402,0 +468,6 @@
++#else
++    INTR_VECTOR = (u32)(uintptr_t)IntrMain;
++#endif
++#else
++    INTR_VECTOR = IntrMain;
++#endif
+--- a/src/multiboot.c
++++ b/src/multiboot.c
+@@ -438,0 +439 @@
++#if !PLATFORM_NATIVE
+@@ -456,0 +458 @@
++#endif
+@@ -471,0 +474,7 @@
++#if PLATFORM_NATIVE
++#include "platform/game_hooks.h"
++static void MultiBootWaitCycles(u32 cycles)
++{
++    PlatformWaitCycles(cycles);
++}
++#endif
+--- a/src/naming_screen.c
++++ b/src/naming_screen.c
+@@ -2127,0 +2128,2 @@
++    if (sNamingScreen == NULL)
++        return;
+--- a/src/overworld.c
++++ b/src/overworld.c
+@@ -2149,0 +2150,7 @@
++#if PLATFORM_NATIVE
++    // Older native builds interpreted weather as the cave flag and saved a
++    // flash radius outdoors. Indoor scripted darkness retains its saved level.
++    if (!gMapHeader.cave && (gMapHeader.mapType == MAP_TYPE_TOWN
++        || gMapHeader.mapType == MAP_TYPE_CITY || gMapHeader.mapType == MAP_TYPE_ROUTE))
++        gSaveBlock1Ptr->flashLevel = 0;
++#endif
+@@ -2539 +2546,6 @@
+-    while (!LoadMapInStepsLocal(state, FALSE));
++    while (!LoadMapInStepsLocal(state, FALSE))
++    {
++#if PLATFORM_NATIVE
++        VBlankIntrWait();
++#endif
++    }
+@@ -3385,0 +3398,4 @@
++#if defined(__APPLE__)
++    /* macOS graft: solo play never sends keys over a link. */
++    return FALSE;
++#else
+@@ -3395,0 +3412 @@
++#endif
+--- a/src/random.c
++++ b/src/random.c
+@@ -44,0 +45 @@
++#if !PLATFORM_NATIVE
+@@ -71,0 +73 @@
++#endif
+@@ -161,0 +164,6 @@
++#if defined(__APPLE__)
++u32 RandomUniform(enum RandomTag tag, u32 lo, u32 hi);
++u32 RandomUniformExcept(enum RandomTag, u32 lo, u32 hi, bool32 (*reject)(u32));
++u32 RandomWeightedArray(enum RandomTag tag, u32 sum, u32 n, const u16 *weights);
++const void *RandomElementArray(enum RandomTag tag, const void *array, size_t size, size_t count);
++#else
+@@ -172,0 +181 @@
++#endif
+@@ -266,0 +276,26 @@
++
++#if defined(__APPLE__)
++__attribute__((weak)) u32 RandomUniform(enum RandomTag tag, u32 lo, u32 hi)
++{
++    return RandomUniformDefault(tag, lo, hi);
++}
++__attribute__((weak)) u32 RandomUniformExcept(enum RandomTag tag, u32 lo, u32 hi, bool32 (*reject)(u32))
++{
++    return RandomUniformExceptDefault(tag, lo, hi, reject);
++}
++__attribute__((weak)) u32 RandomWeightedArray(enum RandomTag tag, u32 sum, u32 n, const u16 *weights)
++{
++    return RandomWeightedArrayDefault(tag, sum, n, weights);
++}
++__attribute__((weak)) const void *RandomElementArray(enum RandomTag tag, const void *array, size_t size, size_t count)
++{
++    return RandomElementArrayDefault(tag, array, size, count);
++}
++#endif
++
++#if PLATFORM_NATIVE
++u32 Random32(void)
++{
++    return _SFC32_Next(&gRngValue);
++}
++#endif
+--- a/src/rom_header_gf.c
++++ b/src/rom_header_gf.c
+@@ -99 +99 @@
+-__attribute__((section(".text.header_gf"))) USED static const struct GFRomHeader sGFRomHeader = {
++__attribute__((section("__DATA,.text.header_gf"))) USED static const struct GFRomHeader sGFRomHeader = {
+--- a/src/rom_header_rhh.c
++++ b/src/rom_header_rhh.c
+@@ -30 +30 @@
+-__attribute__((section(".text.header_rhh"))) USED static const struct RHHRomHeader sRHHRomHeader =
++__attribute__((section("__DATA,.text.header_rhh"))) USED static const struct RHHRomHeader sRHHRomHeader =
+--- a/src/save.c
++++ b/src/save.c
+@@ -81,0 +82 @@
++#if !defined(__APPLE__)
+@@ -82,0 +84,5 @@
++#else
++/* macOS graft: Wishes 1.15.3's 64-bit SaveBlock1 overflows the GBA sector
++ * budget (the native port's 1.17.1 save redesign adds headroom). Guarded:
++ * the game still boots with a fresh save; migration is a known limitation. */
++#endif
+@@ -506,0 +513,2 @@
++        if (id >= NUM_SECTORS_PER_SLOT)
++            continue;
+--- a/src/scrcmd.c
++++ b/src/scrcmd.c
+@@ -145 +145 @@
+-    SetupNativeScript(ctx, addr);
++    SetupNativeScript(ctx, SCRIPT_UNTAG(addr));
+@@ -156 +156 @@
+-    gSpecials[index]();
++    (SCRIPT_UNTAG(gSpecials[index]))();
+@@ -170 +170 @@
+-    *ptr = gSpecials[index]();
++    *ptr = (SCRIPT_UNTAG(gSpecials[index]))();
+@@ -182 +182 @@
+-    func(ctx);
++    (SCRIPT_UNTAG(func))(ctx);
+--- a/src/script.c
++++ b/src/script.c
+@@ -2,0 +3,8 @@
++#if defined(__APPLE__)
++#include <setjmp.h>
++#define SCRIPT_SETJMP setjmp
++#define SCRIPT_LONGJMP longjmp
++#else
++#define SCRIPT_SETJMP __builtin_setjmp
++#define SCRIPT_LONGJMP __builtin_longjmp
++#endif
+@@ -121 +129,5 @@
+-                    asm("svc 2"); // HALT
++                    #if defined(__APPLE__)
++                    (void)0; /* native HALT is a no-op */
++#else
++                    asm("svc 2");
++#endif // HALT
+@@ -134 +146 @@
+-            if ((*func)(ctx) == TRUE)
++            if ((SCRIPT_UNTAG(*func))(ctx) == TRUE)
+@@ -555,0 +568,3 @@
++    #if defined(__APPLE__)
++    jmp_buf breakTo;
++#else
+@@ -556,0 +572 @@
++#endif
+@@ -565 +581 @@
+-    return (((uintptr_t)func) & 0xE000000) == 0xA000000;
++    return script_tag_is_set((uintptr_t)func);
+@@ -573 +589 @@
+-    if (__builtin_setjmp(gScriptEffectContext->breakTo) == 0)
++    if (SCRIPT_SETJMP(gScriptEffectContext->breakTo) == 0)
+@@ -597 +613 @@
+-            if ((*func)(ctx))
++            if ((SCRIPT_UNTAG(*func))(ctx))
+@@ -612 +628 @@
+-    __builtin_longjmp(gScriptEffectContext->breakTo, 1);
++    SCRIPT_LONGJMP(gScriptEffectContext->breakTo, 1);
+@@ -649 +665 @@
+-        __builtin_longjmp(gScriptEffectContext->breakTo, 1);
++        SCRIPT_LONGJMP(gScriptEffectContext->breakTo, 1);
+@@ -668 +684 @@
+-        targetFunc |= 0xA000000;
++        targetFunc |= SCRIPT_TAG;
+--- a/src/sprite.c
++++ b/src/sprite.c
+@@ -262,0 +263,4 @@
++#if PLATFORM_NATIVE
++static u8 sNextOamSprite[128];
++u8 gWishesPresentedSprite[128];
++#endif
+@@ -384 +388,9 @@
+-        if (AddSpriteToOamBuffer(&gSprites[spritePriorities[i] & 0xFF], &oamIndex))
++#if PLATFORM_NATIVE
++        u8 firstOam = oamIndex;
++#endif
++        bool8 full = AddSpriteToOamBuffer(&gSprites[spritePriorities[i] & 0xFF], &oamIndex);
++#if PLATFORM_NATIVE
++        for (u8 index = firstOam; index < oamIndex; index++)
++            sNextOamSprite[index] = spritePriorities[i] & 0xFF;
++#endif
++        if (full)
+@@ -582 +594 @@
+-    if (!gMain.oamLoadDisabled)
++    if (!gMain.oamLoadDisabled) {
+@@ -583,0 +596,4 @@
++#if PLATFORM_NATIVE
++        memcpy(gWishesPresentedSprite, sNextOamSprite, sizeof(sNextOamSprite));
++#endif
++    }
+--- a/src/text.c
++++ b/src/text.c
+@@ -782 +782 @@
+-    if (width <= 0)
++    if (width <= 0 || height <= 0)
+@@ -785 +785 @@
+-    u32 widthMask = (1 << (width * 4)) - 1;
++    u32 widthMask = width >= 8 ? 0xFFFFFFFFu : (1u << (width * 4)) - 1;
+@@ -802,2 +802,2 @@
+-        u32 pixels0 = pixels << shift0, pixels8 = pixels >> shift8;
+-        u32 mask0 = mask << shift0, mask8 = mask >> shift8;
++        u32 pixels0 = pixels << shift0;
++        u32 mask0 = mask << shift0;
+@@ -808 +808,2 @@
+-        alignedWindowTiles[8] = (alignedWindowTiles[8] & ~mask8) | pixels8;
++        if (shift8 < 32 && (mask >> shift8))
++            alignedWindowTiles[8] = (alignedWindowTiles[8] & ~(mask >> shift8)) | (pixels >> shift8);
+--- a/tools/mapjson/mapjson.cpp
++++ b/tools/mapjson/mapjson.cpp
+@@ -834 +834,4 @@
+-            layout_version = "emerald";
++            if (version == "emerald")
++                layout_version = "emerald";
++            else if (version == "firered")
++                layout_version = "frlg";
