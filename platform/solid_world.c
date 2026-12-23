@@ -20,8 +20,27 @@ struct solid_world {
     unsigned count;
     int light_x, light_z, light_w, light_h;
     int16_t *light;
+    const uint16_t *floor;
+    unsigned w,h;
     struct box boxes[];
 };
+
+void wishes_free_solids(struct solid_world *world)
+{
+    if (world) free(world->light);
+    free(world);
+}
+
+void wishes_bind_floor(struct solid_world *world,const uint16_t *floor,unsigned w,unsigned h)
+{
+    if (world) { world->floor=floor; world->w=w; world->h=h; }
+}
+
+static uint16_t sample_top(const struct solid_world *world, int x, int z)
+{
+    if (!world->floor || (unsigned)x>=world->w || (unsigned)z>=world->h) return 0;
+    return world->floor[(unsigned)z*world->w+(unsigned)x]&0x7fffu;
+}
 
 /* Light-space coordinates are invariant along a sun ray. Keep the highest
  * voxel on each ray once at load time; the translating camera can then shade
@@ -158,7 +177,9 @@ void wishes_draw_solids(const struct solid_world *world,int cx,int cz,int z_offs
                 if (z>=depth[pos]) {
                     depth[pos]=z;
                     uint16_t material=y<seam?upper:b->front;
-                    if ((material&0x8000u)!=0u) {
+                    if (material==0xffffu)
+                        material=sample_top(world,cx+x-W/2,(int)floorf(z)-z_offset);
+                    else if ((material&0x8000u)!=0u) {
                         /* Portals retain the game's animated door tile. */
                         float height=(float)b->z1-((float)(cz+y-H/2)+0.5f);
                         int sx=(int)floorf(W/2+x_relative*(1.0f-height/(float)FOCAL_LENGTH));
@@ -240,7 +261,11 @@ void wishes_diorama_solids(const struct solid_world *world,int cx,int cz,
                 int p=y*W+x;
                 if (d>far || d>depth[p]) continue;
                 uint16_t color=first>near?b->side:face;
-                if (color&0x8000u) {
+                if (color==0xffffu) {
+                    float dx,h,dz;
+                    diorama_unproject(x,y,d,&dx,&h,&dz);
+                    color=sample_top(world,cx+(int)floorf(dx),cz+(int)floorf(dz));
+                } else if (color&0x8000u) {
                     float dx,h,dz;
                     diorama_unproject(x,y,d,&dx,&h,&dz);
                     int sx=(int)floorf(dx+120.0f), sy=(int)floorf((float)(322-cz+80)-h);

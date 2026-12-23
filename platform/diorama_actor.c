@@ -12,7 +12,7 @@ extern uint8_t gWishesPresentedSprite[OWNERS] __attribute__((weak_import));
 extern void WishesActorFlags(uint8_t *) __attribute__((weak_import));
 
 struct card {
-    int x0, y0, x1, y1, support;
+    int x0, y0, x1, y1, support, perch;
 };
 static int16_t light_height[LIGHT_H][LIGHT_W];
 
@@ -31,7 +31,7 @@ static void cast_shadows(const struct card *cards, const int *group, const uint8
                 continue;
             const struct card *c = &cards[group[id]];
             /* Upright world-space caster, aligned with its visible frame at the feet. */
-            int height = c->y1 - y + c->support, z = c->y1 + c->support;
+            int height = c->y1 - y + c->support, z = c->y1 + c->perch;
             int lx = light_cell((float)x, (float)height, 0.85f);
             int lz = light_cell((float)z, (float)height, 0.55f);
             if ((unsigned)lx < LIGHT_W && (unsigned)lz < LIGHT_H && light_height[lz][lx] < height)
@@ -68,7 +68,7 @@ static void receive_shadows(uint16_t *pixels, const float *depth)
 static void draw_card(int index, const struct card *c, const int *group, uint16_t *pixels, float *depth)
 {
     int foot = c->y1 + 1;
-    float dz = (float)(foot + c->support) - 80.0f;
+    float dz = (float)(foot + c->perch) - 80.0f;
     struct diorama_point base = diorama_project(0.0f, (float)c->support, dz);
     if (base.d < 4.0f)
         return;
@@ -107,13 +107,15 @@ void wishes_diorama_actors(uint16_t *pixels, float *depth, int cx, int cz, const
     /* The PPU mask is already in camera-local field coordinates. */
     (void)cx;
     (void)cz;
+    extern int WishesPerchedSprite(void) __attribute__((weak_import));
+    int perched=WishesPerchedSprite?WishesPerchedSprite():-1;
     uint8_t flags[OWNERS] = {0};
     int group[OWNERS];
     struct card cards[GROUPS];
     if (WishesActorFlags)
         WishesActorFlags(flags);
     for (int i = 0; i < GROUPS; i++)
-        cards[i] = (struct card){W, H, -1, -1, 0};
+        cards[i] = (struct card){W, H, -1, -1, 0, 0};
     for (int id = 0; id < OWNERS; id++)
         group[id] = flags[id] && gWishesPresentedSprite ? gWishesPresentedSprite[id] : OWNERS + id;
     for (int y = 0; y < H; y++)
@@ -129,6 +131,7 @@ void wishes_diorama_actors(uint16_t *pixels, float *depth, int cx, int cz, const
             if (y < c->y0)
                 c->y0 = y;
             c->y1 = y;
+            if (group[id]==perched) c->perch=support[id];
             if (support[id] > c->support)
                 c->support = support[id];
         }

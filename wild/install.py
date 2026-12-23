@@ -1,0 +1,127 @@
+"""Apply the preview hooks after upstream assembly. Fail on source drift."""
+from pathlib import Path
+import shutil
+import sys
+
+root = Path(sys.argv[1])
+here = Path(__file__).resolve().parent
+
+def insert(file, marker, code, after=False):
+    path = root / file
+    text = path.read_text()
+    if code in text:
+        return
+    if text.count(marker) != 1:
+        raise SystemExit('Unexpected source version in ' + file)
+    path.write_text(text.replace(marker, marker+code if after else code+marker))
+
+shutil.copy2(here/'visible.h', root/'src/visible.h')
+insert('src/wild_encounter.c', 'bool8 StandardWildEncounter(u16', '#include "visible.h"\n\n')
+insert('src/wild_encounter.c','                // try a regular wild land encounter','                if (WishesWildReplacesSteps())\n                    return FALSE;\n')
+insert('src/field_control_avatar.c','    if (input->checkStandardWildEncounter && CheckStandardWildEncounter', '''    extern bool8 WishesWildStep(s16, s16, bool8);
+    if (WishesWildStep(position.x, position.y, input->tookStep))
+        return TRUE;
+
+''')
+insert('src/overworld.c','static bool32 LoadMapInStepsLocal(u8 *state, bool32 a2)\n{\n','''    extern void WishesWildReset(void);
+    if (*state == 0)
+        WishesWildReset();
+''', True)
+insert('platform/frame.c','    extern void WishesToggleVoxel(void);','''    extern void WishesWildToggle(void) __attribute__((weak_import));
+    if (event->type == SDL_KEYDOWN && !event->key.repeat && event->key.keysym.scancode == SDL_SCANCODE_5 && WishesWildToggle)
+        WishesWildToggle();
+''')
+# Native VBlank still runs once before CB2_InitBattle installs the battle callbacks.
+insert('src/battle_transition.c', '        FREE_AND_SET_NULL(sTransitionData);', '''        // Detach the transition handlers before their backing storage is freed.
+        SetVBlankCallback(NULL);
+        SetHBlankCallback(NULL);
+        DmaStop(0);
+''')
+# Wishes' macros target a 32-bit GBA. The native packed CMD_ARGS and NATIVE_ARGS
+# fields are pointers, except for the explicit 32-bit integer operands below.
+import re
+macros = root/'asm/macros/battle_script.inc'
+def pointer_width(match):
+    token = match.group(1)
+    if token.lstrip(chr(92)) in {'flags','status','sidestatus','terrainFlags','value'}:
+        return match.group(0)
+    if token not in ('1f','NULL') and not token.startswith(chr(92)):
+        raise ValueError('Unclassified battle operand ' + token)
+    return match.group(0).replace('.4byte','.8byte')
+before = macros.read_text()
+after = re.sub(r'(?m)^\s*\.4byte\s+(\S+)',pointer_width,before)
+if before != after:
+    macros.write_text(after)
+# In singles the two unoccupied positions are 0xff, not valid function indices.
+controllers = root/'src/battle_controllers.c'
+text = controllers.read_text()
+if '// Only doubles have a second pair of controllers.' not in text:
+    start=text.index('            // Player 2\n', text.index('bool32 isOpponent1Recorded;'))
+    end=text.index('\n        }\n\n        bool32 bufferPartyOrders;', start)
+    block='\n'.join(('    '+line if line and not line.startswith('#') else line) for line in text[start:end].splitlines())
+    controllers.write_text(text[:start]+'            // Only doubles have a second pair of controllers.\n            if (isDouble)\n            {\n'+block+'\n            }'+text[end:])
+
+# In x86 GAS, slash otherwise begins a comment. This affects animation
+# argument counts and turns scaled song volumes into unintended opcodes.
+insert('Makefile.native','  ASFLAGS += --defsym NATIVE_POINTER_SIZE_8=1\n',
+       '  ifeq ($(TARGET_OS),macos)\n    ASFLAGS += --divide\n  endif\n',True)
+
+# Synchronous Bag setup cannot finish a DMA request without a native VBlank.
+bag = root/'src/item_menu.c'
+before = bag.read_text()
+busy = '    while (MenuHelpers_ShouldWaitForLinkRecv() != TRUE && SetupBagMenu() != TRUE && MenuHelpers_IsLinkActive() != TRUE)\n        {};'
+idle = '    if (!MenuHelpers_ShouldWaitForLinkRecv())\n        SetupBagMenu();'
+if busy in before:
+    bag.write_text(before.replace(busy,idle))
+elif idle not in before:
+    raise SystemExit('Unexpected Bag callback')
+
+# Resolve active game connections at runtime. A layout can back several maps.
+insert('src/field_camera.c','u16 WishesSceneLayout(int *x, int *y, int *fade, int *colour)', '''int WishesNeighbors(int *out, int capacity)
+{
+    const struct MapConnections *links = gMapHeader.connections;
+    int count = 0;
+    if (!links || !gMapHeader.mapLayout)
+        return 0;
+    for (int i=0; i<links->count && count<capacity; ++i)
+    {
+        const struct MapConnection *link = links->connections+i;
+        const struct MapHeader *other = GetMapHeaderFromConnection(link);
+        if (!other || !other->mapLayout)
+            continue;
+        int x=link->offset, z=link->offset;
+        switch (link->direction)
+        {
+        case CONNECTION_NORTH: z=-other->mapLayout->height; break;
+        case CONNECTION_SOUTH: z=gMapHeader.mapLayout->height; break;
+        case CONNECTION_WEST: x=-other->mapLayout->width; break;
+        case CONNECTION_EAST: x=gMapHeader.mapLayout->width; break;
+        default: continue;
+        }
+        out[count*3]=other->mapLayoutId;
+        out[count*3+1]=x*16;
+        out[count*3+2]=z*16;
+        count++;
+    }
+    return count;
+}
+
+''')
+
+# Preserve the native window mask (caves, blackouts and the Battle Pyramid).
+insert('platform/ppu.c', '        out[x] = ppu_blend_pixel(regs, &targets, (layers.window[x] & PPU_WINDOW_EFFECTS_ENABLE) != 0);',
+       '        if (!(layers.window[x] & 14u)) wishes_layers[line][x]=254;\n')
+camera=root/'src/field_camera.c'
+text=camera.read_text()
+guard='if (gMain.callback2 != CB2_Overworld || !gMapHeader.mapLayout || GetFlashLevel())'
+if guard in text:
+    camera.write_text(text.replace(guard,guard.replace(' || GetFlashLevel()', '')))
+insert('src/field_camera.c','int WishesNeighbors(int *out, int capacity)', '''int WishesTileChanged(int x, int z)
+{
+    const struct MapLayout *m=gMapHeader.mapLayout;
+    if (!m || !m->map || (unsigned)x>=(unsigned)m->width || (unsigned)z>=(unsigned)m->height)
+        return 0;
+    return (m->map[z*m->width+x]&MAPGRID_METATILE_ID_MASK) != MapGridGetMetatileIdAt(x+MAP_OFFSET,z+MAP_OFFSET);
+}
+
+''')

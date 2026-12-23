@@ -1,3 +1,4 @@
 /game/
 __pycache__/
 .DS_Store
+/.validation/

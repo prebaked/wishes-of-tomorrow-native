@@ -15,11 +15,12 @@ from ground import ground_field
 here = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser()
 parser.add_argument("mod", type=Path, nargs="?")
+parser.add_argument("--world", action="store_true", help="build atlases for every native layout")
 parser.add_argument("--preview", action="store_true", help="only build the three north-up scene atlases")
 parser.add_argument("output", type=Path)
 parser.add_argument("--jobs", type=int, default=3)
 args = parser.parse_args()
-if not args.preview and not args.mod:
+if not args.preview and not args.world and not args.mod:
     parser.error("full mesh generation requires a mod directory")
 args.output.mkdir(parents=True, exist_ok=True)
 layouts = json.loads(Path("data/layouts/layouts.json").read_text())["layouts"]
@@ -42,7 +43,7 @@ for path in Path("data/maps").glob("*/map.json"):
     warps.setdefault(m["layout"],set()).update((w["x"],w["y"]) for w in m.get("warp_events",[]))
     outdoors[m["layout"]] = outdoors.get(m["layout"], False) or m["map_type"] in {
         "MAP_TYPE_TOWN", "MAP_TYPE_CITY", "MAP_TYPE_ROUTE", "MAP_TYPE_OCEAN_ROUTE"}
-layouts = [m for m in layouts if m and m.get("layout_version", "emerald") == "emerald"
+layouts = [m for m in layouts if m and m["id"] in ids] if args.world else [m for m in layouts if m and m.get("layout_version", "emerald") == "emerald"
            and Path(m["border_filepath"]).exists() and m["id"] in outdoors]
 if args.preview:
     layouts = [m for m in layouts if ids[m["id"]] in {"54", "786", "789"}]
@@ -51,22 +52,26 @@ if args.preview:
 pairs = {}
 for m in layouts:
     p, s = m["primary_tileset"], m["secondary_tileset"]
-    if (p,s) not in pairs:
+    frlg = m.get("layout_version") == "frlg"
+    if (p,s,frlg) not in pairs:
         # With no secondary bank installed, all valid metatiles belong to the primary bank.
         sb = banks.get(s,banks[p])
-        a = args.output / f"{p}-{s}.atlas"
+        a = args.output / (f"{p}-{s}" + ("-frlg" if frlg else "") + ".atlas")
         if not a.exists():
-            a.write_bytes(make_atlas(banks[p],sb,graphics=(gfx_dirs.get(p,banks[p]),gfx_dirs.get(s,sb))))
-        pairs[p,s] = a
+            a.write_bytes(make_atlas(banks[p],sb,640 if frlg else 512,7 if frlg else 6,graphics=(gfx_dirs.get(p,banks[p]),gfx_dirs.get(s,sb))))
+        pairs[p,s,frlg] = a
 
 def build(m):
     num = ids[m["id"]]
     prefix = args.output / num
     p,s = m["primary_tileset"], m["secondary_tileset"]
     atlas = prefix.with_suffix(".atlas")
+    pair = pairs[p,s,m.get("layout_version") == "frlg"]
+    if atlas.exists() and not atlas.samefile(pair):
+        atlas.unlink()
     if not atlas.exists():
-        os.link(pairs[p,s],atlas)
-    if args.preview:
+        os.link(pair,atlas)
+    if args.preview or args.world:
         return
     mesh,ground = prefix.with_suffix(".mesh"),prefix.with_suffix(".ground")
     if mesh.exists() and ground.exists():

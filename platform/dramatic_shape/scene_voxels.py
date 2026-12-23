@@ -133,29 +133,28 @@ class MapModel:
                 x=end
         # Stepped hipped roof, with fascia thickness and separate snow mantle.
         # True roof and eave depth gives the back silhouette room to slide in
-        # perspective. All colors are sampled from this building's own roof.
+        # perspective. Use the local snow palette for the cap and preserve eave trim.
         roofleft,roofright=left-4,right+4
         roofback,rooffront=back-4,front+5
-        for z in range(roofback,rooffront,4):
-            for x in range(roofleft,roofright,4):
+        for z in range(roofback,rooffront,2):
+            for x in range(roofleft,roofright,2):
                 rx=min(x-roofleft+2,roofright-x-2)
                 rz=min(z-roofback+2,rooffront-z-2)
                 if rx+rz<6:continue
                 slope=max(0,min(rx,rz))
-                y=wall_height+2+(slope//6)*5
+                y=wall_height+2+round(slope*0.48)
                 sx=max(left+6,min(right-7,x+2))
-                sy=back_art+5+(z-roofback)*(eave-back_art-9)//(rooffront-roofback)
-                c=self.pixel(sx,sy)
-                if c in (0x779b,0x7337):c=self.pixel((left+right)//2,back_art+10)
                 # Four lit planes read clearly at native 240x160 size.
                 slope_light=106 if rz<rx and z<(roofback+rooffront)//2 else 91 if rz<rx else 105 if x<(left+right)//2 else 84
+                # Snow covers the roof. Avoid stretching decorative wall pixels over a slope.
+                c=0x739b if (x//6+z//8)%11==0 else 0x77de
                 c=lit(c,slope_light)
-                x1=min(x+4,roofright);z1=min(z+4,rooffront)
+                x1=min(x+2,roofright);z1=min(z+2,rooffront)
                 if min(rx,rz)<4:
                     trim=self.pixel(sx,eave-1)
                     self.box(x,wall_height-2,z,x1,wall_height+2,z1,
                              c,lit(trim,70),lit(trim,61))
-                self.box(x,wall_height+1,z,x1,y+3,z1,c,lit(c,78),lit(c,69))
+                self.box(x,wall_height+1,z,x1,y+3,z1,c,lit(c,98),lit(c,96))
         # Main house porch stone steps are outside the door's recess.
         if left==222:
             for n in range(3):
@@ -181,7 +180,7 @@ class MapModel:
                 self.box(x,-2,z,end,0,z+1,self.ink(0x108,x,z))
                 x=end
         def crown(x0,y0,z0,x1,y1,z1,*materials):
-            self.box(x0,round(y0*1.43),z0,x1,round(y1*1.43),z1,*materials)
+            self.box(x0,round(y0*1.04),z0,x1,round(y1*1.04),z1,*materials)
         bark=self.ink(0x2b9,13,8)
         crown(cx-3,0,foot-4,cx+3,17,foot+2,bark,lit(bark,91),lit(bark,67))
         # Separate boughs radiate from the trunk. Branch tips hang below the
