@@ -93,7 +93,13 @@ void WishesToggleVoxel(void)
 void WishesPresentOverworld(uint16_t *pixels)
 {
     int cx,cz;
-    if (!voxel_enabled || !WishesVisibleLayout) return;
+    extern void WishesWildDraw(uint16_t *, int, int, const int16_t *, int, int) __attribute__((weak_import));
+    if (!WishesVisibleLayout) return;
+    if (!voxel_enabled) {
+        if (WishesWildDraw && WishesVisibleLayout(&cx,&cz))
+            WishesWildDraw(pixels,cx,cz,NULL,0,0);
+        return;
+    }
     extern int WishesNorthScene(uint16_t *);
     if (WishesNorthScene(pixels)) return;
     uint16_t next_layout=WishesVisibleLayout(&cx,&cz);

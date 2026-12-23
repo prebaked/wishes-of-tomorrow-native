@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import sys
 
 ROOT = Path(__file__).resolve().parent
 NATIVE = ('uehlbran/pokeemerald-expansion-native', 'bb3fd057061cdd7e6a9e79b76abb41924ee44ecc')
@@ -53,6 +54,7 @@ def main():
         for name in ['platform','tools']:
             shutil.copytree(ROOT/name,game/name,dirs_exist_ok=True,ignore=shutil.ignore_patterns('__pycache__'))
         (game/".histignore").touch()
+        subprocess.run([sys.executable, ROOT/"wild/install.py",game],check=True)
         game.rename(out)
     print('Assembled',out)
 

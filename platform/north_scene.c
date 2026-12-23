@@ -23,46 +23,108 @@ struct scene {
     int id;
     struct solid_world *solids;
     unsigned w,h;
-    uint16_t *colour,*floor;
+    uint16_t *colour,*floor,*border;
+    unsigned bw,bh;
     int16_t *z;
     int8_t *tx,*ty;
-    uint8_t *light;
+    uint8_t *light,*height;
 };
 static struct scene scenes[]={{.id=786},{.id=54},{.id=789}};
+static char root[PATH_MAX];
 static int initialized, active, camera_x, camera_z, hidden, visible;
 
-static void load(struct scene *s,const char *root)
+static void load(struct scene *s,const char *directory)
 {
-    s->solids=wishes_read_solids(root,s->id);
+    s->solids=wishes_read_solids(directory,s->id);
     char path[PATH_MAX];
-    if (snprintf(path,sizeof(path),"%s/DramaticShape/%d.scene",root,s->id)>=(int)sizeof(path)) return;
+    if (snprintf(path,sizeof(path),"%s/DramaticShape/%d.scene",directory,s->id)>=(int)sizeof(path)) return;
     FILE *f=fopen(path,"rb");
-    if (!f) return;
     uint32_t dims[2];
-    if (fread(dims,sizeof(dims),1,f)==1 && dims[0] && dims[0]<=2048 && dims[1] && dims[1]<=2048) {
-        size_t n=(size_t)dims[0]*dims[1];
-        s->colour=malloc(n*2);s->z=malloc(n*2);s->tx=malloc(n);s->ty=malloc(n);s->light=malloc(n);
-        if (s->colour && s->z && s->tx && s->ty && s->light && fread(s->colour,2,n,f)==n &&
-            fread(s->z,2,n,f)==n && fread(s->tx,1,n,f)==n && fread(s->ty,1,n,f)==n && fread(s->light,1,n,f)==n) {
-            s->w=dims[0];s->h=dims[1];
-        }
-    }
-    fclose(f);
-    if (!s->w || snprintf(path,sizeof(path),"%s/DramaticShape/%d.floor",root,s->id)>=(int)sizeof(path))
-        return;
-    f=fopen(path,"rb");
     if (f) {
-        size_t n=(size_t)s->w*s->h;
-        if (fread(dims,sizeof(dims),1,f)==1 && dims[0]==s->w && dims[1]==s->h) {
-            s->floor=malloc(n*sizeof(*s->floor));
-            if (s->floor && fread(s->floor,sizeof(*s->floor),n,f)!=n) {
-                free(s->floor);
-                s->floor=NULL;
+        if (fread(dims,sizeof(dims),1,f)==1 && dims[0] && dims[0]<=2048 && dims[1] && dims[1]<=2048) {
+            size_t n=(size_t)dims[0]*dims[1];
+            s->colour=malloc(n*2);s->z=malloc(n*2);s->tx=malloc(n);s->ty=malloc(n);s->light=malloc(n);
+            if (s->colour && s->z && s->tx && s->ty && s->light && fread(s->colour,2,n,f)==n &&
+                fread(s->z,2,n,f)==n && fread(s->tx,1,n,f)==n && fread(s->ty,1,n,f)==n && fread(s->light,1,n,f)==n) {
+                s->w=dims[0];s->h=dims[1];
             }
         }
         fclose(f);
     }
+    if (snprintf(path,sizeof(path),"%s/DramaticShape/%d.floor",directory,s->id)>=(int)sizeof(path)) return;
+    f=fopen(path,"rb");
+    if (!f) return;
+    if (fread(dims,sizeof(dims),1,f)==1 && dims[0] && dims[0]<=4096 && dims[1] && dims[1]<=4096 &&
+        !(dims[0]%16) && !(dims[1]%16) && (!s->w || (dims[0]==s->w && dims[1]==s->h))) {
+        size_t n=(size_t)dims[0]*dims[1];
+        s->floor=malloc(n*sizeof(*s->floor));
+        if (s->floor && fread(s->floor,2,n,f)==n) {
+            s->w=dims[0]; s->h=dims[1];
+            s->height=calloc(n/256,1);
+            if (s->height && fread(s->height,1,n/256,f)!=n/256) memset(s->height,0,n/256);
+            wishes_bind_floor(s->solids,s->floor,s->w,s->h);
+        } else { free(s->floor); s->floor=NULL; }
+    }
+    fclose(f);
+    if (snprintf(path,sizeof(path),"%s/DramaticShape/%d.border",directory,s->id)>=(int)sizeof(path)) return;
+    f=fopen(path,"rb");
+    if (!f) return;
+    if (fread(dims,sizeof(dims),1,f)==1 && dims[0] && dims[0]<=256 && dims[1] && dims[1]<=256) {
+        size_t n=(size_t)dims[0]*dims[1];
+        s->border=malloc(n*sizeof(*s->border));
+        if (s->border && fread(s->border,2,n,f)==n) {
+            s->bw=dims[0]; s->bh=dims[1];
+        } else {free(s->border);s->border=NULL;}
+    }
+    fclose(f);
+}
 
+enum { MAX_LINKS=16 };
+extern int WishesNeighbors(int *,int) __attribute__((weak_import));
+static struct scene cache[MAX_LINKS+1];
+static struct {struct scene *map; int x,z;} links[MAX_LINKS];
+static int num_links;
+static int requested[1+MAX_LINKS*3], requested_count;
+
+static struct scene *lookup(int id)
+{
+    for (unsigned i=0;i<sizeof(scenes)/sizeof(*scenes);i++)
+        if (scenes[i].id==id) return &scenes[i];
+    for (int i=0;i<=MAX_LINKS;i++)
+        if (cache[i].id==id) return &cache[i];
+    for (int i=0;i<=MAX_LINKS;i++) {
+        struct scene *s=cache+i;
+        int keep=s->id==requested[0];
+        for (int k=0;k<requested_count;k++)
+            if (s->id==requested[1+3*k]) keep=1;
+        if (keep) continue;
+        wishes_free_solids(s->solids);
+        free(s->floor); free(s->height); free(s->border);
+        free(s->colour); free(s->z); free(s->tx); free(s->ty); free(s->light);
+        *s=(struct scene){.id=id};
+        load(s,root);
+        return s;
+    }
+    return NULL;
+}
+
+static struct scene *current_map(int id)
+{
+    if (!id) return NULL;
+    requested[0]=id;
+    requested_count=WishesNeighbors?WishesNeighbors(requested+1,MAX_LINKS):0;
+    struct scene *s=lookup(id);
+    num_links=0;
+    for (int i=0;i<requested_count;i++) {
+        int *a=requested+1+3*i;
+        struct scene *neighbor=lookup(a[0]);
+        if (neighbor && neighbor->floor && neighbor->solids) {
+            links[num_links].map=neighbor;
+            links[num_links].x=a[1]; links[num_links].z=a[2];
+            ++num_links;
+        }
+    }
+    return s;
 }
 
 static uint16_t blend(uint16_t a,int b,int k)
@@ -100,18 +162,58 @@ void WishesToggleCamera(void)
 
 static struct scene *map_at(struct scene *s,int *x,int *z)
 {
-    if (s==scenes && *z<0) {
-        s=&scenes[2]; *x-=23*16; *z+=(int)s->h;
-    } else if (s==&scenes[2] && *z>=(int)s->h) {
-        *z-=(int)s->h; *x+=23*16; s=scenes;
+    if ((unsigned)*x<s->w && (unsigned)*z<s->h) return s;
+    for (int k=0;k<num_links;k++) {
+        int u=*x-links[k].x,v=*z-links[k].z;
+        struct scene *other=links[k].map;
+        if ((unsigned)u<other->w && (unsigned)v<other->h) {
+            *x=u; *z=v;
+            return other;
+        }
     }
-    return (unsigned)*x<s->w && (unsigned)*z<s->h && s->floor?s:NULL;
+    return NULL;
+}
+
+// Animated switches, opened paths and generated rooms can alter the map
+// after load. Read only changed cells from the live, sprite-free PPU layer.
+extern int WishesTileChanged(int,int) __attribute__((weak_import));
+static unsigned char changed[12][18];
+static int origin_x,origin_z,has_changes;
+static void refresh_changes(void)
+{
+    has_changes=0;
+    if (!WishesTileChanged) return;
+    origin_x=(int)floorf((float)(camera_x-120)/16.0f);
+    origin_z=(int)floorf((float)(camera_z-80)/16.0f);
+    for(int j=0;j<12;j++) for(int i=0;i<18;i++) {
+        changed[j][i]=(unsigned char)WishesTileChanged(origin_x+i,origin_z+j);
+        has_changes|=changed[j][i];
+    }
+}
+
+static int changed_cell(int x,int z)
+{
+    if (!has_changes || x<0 || z<0) return 0;
+    unsigned i=(unsigned)(x/16-origin_x),j=(unsigned)(z/16-origin_z);
+    return i<18 && j<12 && changed[j][i];
+}
+
+static int ground_level(struct scene *s,int x,int z)
+{
+    if (changed_cell(x,z)) return 0;
+    s=map_at(s,&x,&z);
+    return s && s->height?s->height[(unsigned)(z/16)*(s->w/16)+(unsigned)(x/16)]:0;
 }
 
 static uint16_t floor_at(struct scene *s,int x,int z)
 {
-    s=map_at(s,&x,&z);
-    return s?s->floor[(unsigned)z*s->w+(unsigned)x]:0;
+    struct scene *part=map_at(s,&x,&z);
+    if (part) return part->floor[(unsigned)z*part->w+(unsigned)x];
+    if (!s->border) return 0;
+    int u=x%(int)s->bw, v=z%(int)s->bh;
+    if (u<0) u+=(int)s->bw;
+    if (v<0) v+=(int)s->bh;
+    return s->border[(unsigned)v*s->bw+(unsigned)u];
 }
 
 /* Ground is sampled at the ray-plane intersection across the entire map.
@@ -150,18 +252,59 @@ static void diorama_ground(struct scene *s,unsigned tick,uint16_t *pixels)
     }
 }
 
+static struct scene *wild_scene;
+static float wild_depth;
+int WishesWildProject(int x,int z,int *sx,int *sy)
+{
+    if (!wild_scene) return 0;
+    float height=(float)ground_level(wild_scene,x,z-5);
+    struct diorama_point p=diorama_project((float)(x-camera_x),height,(float)(z-camera_z));
+    *sx=(int)floorf(p.x); *sy=(int)floorf(p.y);
+    wild_depth=p.d-0.8f;
+    return (int)(DIORAMA_FOCAL*256.0f/p.d);
+}
+
+int WishesWildExposed(int x,int y)
+{
+    return solid_depth[y*W+x]>=wild_depth;
+}
+
 static void diorama_frame(struct scene *s,unsigned tick,int fade,int colour,
                            uint16_t *pixels,const int support[128])
 {
     diorama_ground(s,tick,pixels);
     wishes_diorama_solids(s->solids,camera_x,camera_z,pixels,solid_depth);
-    if (s==scenes && camera_z<360)
-        wishes_diorama_solids(scenes[2].solids,camera_x-23*16,
-                              camera_z+(int)scenes[2].h,pixels,solid_depth);
-    if (s==&scenes[2] && camera_z>(int)s->h-200)
-        wishes_diorama_solids(scenes[0].solids,camera_x+23*16,
-                              camera_z-(int)s->h,pixels,solid_depth);
+    for (int k=0;k<num_links;k++) {
+        int x=camera_x-links[k].x,z=camera_z-links[k].z;
+        struct scene *other=links[k].map;
+        if (x>=-200 && x<(int)other->w+200 && z>=-160 && z<(int)other->h+160)
+            wishes_diorama_solids(other->solids,x,z,pixels,solid_depth);
+    }
+    if (has_changes) {
+        for(int y=0;y<H;y++) {
+            float v=((float)y+0.5f-80.0f)/DIORAMA_FOCAL;
+            float d=DIORAMA_FOCAL*DIORAMA_SIN/(DIORAMA_SIN+DIORAMA_COS*v);
+            for(int x=0;x<W;x++) {
+                float dx,h,dz;
+                diorama_unproject(x,y,d,&dx,&h,&dz);
+                int u=(int)floorf(dx),z=(int)floorf(dz);
+                if ((unsigned)(u+120)>=W || (unsigned)(z+80)>=H ||
+                    !changed_cell(u+camera_x,z+camera_z)) continue;
+                int pos=y*W+x;
+                diorama_unproject(x,y,solid_depth[pos],&dx,&h,&dz);
+                if (h>1.0f && !changed_cell(camera_x+(int)floorf(dx),camera_z+(int)floorf(dz))) continue;
+                pixels[pos]=wishes_background[z+80][u+120];
+                solid_depth[pos]=d;
+            }
+        }
+    }
     wishes_diorama_actors(pixels,solid_depth,camera_x,camera_z,support);
+    extern void WishesWildDraw(uint16_t *,int,int,const int16_t *,int,int) __attribute__((weak_import));
+    if (WishesWildDraw && !fade) {
+        wild_scene=s;
+        WishesWildDraw(pixels,camera_x,camera_z,NULL,-1,0);
+        wild_scene=NULL;
+    }
     for (int y=0;y<H;++y) for (int x=0;x<W;++x) {
         int p=y*W+x;
         if (wishes_layers[y][x]==254) {
@@ -171,14 +314,11 @@ static void diorama_frame(struct scene *s,unsigned tick,int fade,int colour,
         float dx,height,dz;
         diorama_unproject(x,y,solid_depth[p],&dx,&height,&dz);
         float wx=(float)camera_x+dx, wz=(float)camera_z+dz;
-        struct scene *receiver=s;
-        if (s==scenes && wz<0) {
-            receiver=&scenes[2]; wx-=23*16; wz+=(float)receiver->h;
-        } else if (s==&scenes[2] && wz>=(float)s->h) {
-            receiver=scenes; wx+=23*16; wz-=(float)s->h;
-        }
+        int ix=(int)floorf(wx), iz=(int)floorf(wz);
+        struct scene *receiver=map_at(s,&ix,&iz);
+        wx=(float)ix+(wx-floorf(wx)); wz=(float)iz+(wz-floorf(wz));
         unsigned c=pixels[p];
-        if (wishes_in_voxel_shadow(receiver->solids,wx,height,wz)) {
+        if (receiver && wishes_in_voxel_shadow(receiver->solids,wx,height,wz)) {
             unsigned r=((c&31u)*23u+16u)/32u;
             unsigned g=(((c>>5u)&31u)*24u+16u)/32u;
             unsigned b=(((c>>10u)&31u)*27u+16u)/32u;
@@ -191,7 +331,7 @@ static void diorama_frame(struct scene *s,unsigned tick,int fade,int colour,
 int WishesNorthScene(uint16_t *pixels)
 {
     if (!initialized) {
-        char root[PATH_MAX];uint32_t n=sizeof(root);
+        uint32_t n=sizeof(root);
         initialized=1;
         if (!_NSGetExecutablePath(root,&n)) {
             char *end=strrchr(root,'/');
@@ -205,29 +345,32 @@ int WishesNorthScene(uint16_t *pixels)
     ++tick;
     int fade=0,colour=0;
     active=WishesSceneLayout?WishesSceneLayout(&camera_x,&camera_z,&fade,&colour):0;
-    struct scene *s=NULL;
-    for(size_t i=0;i<sizeof(scenes)/sizeof(*scenes);++i)
-        if (active==scenes[i].id && scenes[i].w) s=&scenes[i];
-    if (!s) return 0;
+    struct scene *s=current_map(active);
+    if (!s || !s->w || (!s->z && !(s->solids && s->floor))) return 0;
+    int pitched=(!s->z || reference_camera) && s->solids && s->floor;
     if (s->solids) {
         memcpy(wishes_original_field,pixels,sizeof(wishes_original_field));
-        if (!reference_camera || !s->floor) draw_models(s);
+        if (!pitched) draw_models(s);
     }
-    int feet[128]={0}, foot_x[128]={0}, support[128]={0};
+    int feet[128]={0}, foot_x[128]={0}, first_x[128]={0}, support[128]={0};
     int perched=WishesPerchedSprite?WishesPerchedSprite():-1;
     hidden=visible=0;
     for(int y=0;y<H;++y) for(int x=0;x<W;++x) {
         unsigned obj=wishes_owner[y][x];
-        if(obj<128) {feet[obj]=y; foot_x[obj]=x;}
+        if(obj<128) {if (feet[obj]!=y) first_x[obj]=x; feet[obj]=y; foot_x[obj]=x;}
     }
-    if (perched>=0 && gWishesPresentedSprite) {
+    if (s->z && perched>=0 && gWishesPresentedSprite) {
         for(unsigned id=0;id<128;++id) {
             int x=camera_x-W/2+foot_x[id], y=camera_z-H/2+feet[id];
             if (gWishesPresentedSprite[id]==perched && (unsigned)x<s->w && (unsigned)y<s->h)
                 support[id]=s->z[(unsigned)y*s->w+(unsigned)x]-y;
         }
     }
-    if (reference_camera && s->floor && s->solids) {
+    if (pitched) {
+        refresh_changes();
+        for(int id=0;id<128;id++)
+            if (feet[id] && !support[id])
+                support[id]=ground_level(s,camera_x+(first_x[id]+foot_x[id])/2-120,camera_z+feet[id]-80-5);
         diorama_frame(s,tick,fade,colour,pixels,support);
         return 1;
     }
@@ -305,6 +448,9 @@ int WishesNorthScene(uint16_t *pixels)
         for (int y=0;y<H;++y) for (int x=0;x<W;++x)
             if (wishes_layers[y][x]==254) pixels[y*W+x]=wishes_original_field[y][x];
     }
+    extern void WishesWildDraw(uint16_t *, int, int, const int16_t *, int, int) __attribute__((weak_import));
+    if (WishesWildDraw && !fade)
+        WishesWildDraw(pixels,camera_x,camera_z,s->z,(int)s->w,(int)s->h);
     return 1;
 }
 

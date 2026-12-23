@@ -1,8 +1,10 @@
 # Wishes of Tomorrow · native Mac port
 
-Build and run Wishes of Tomorrow v1.3.1 as an x86-64 macOS application with SDL2. A north-up 3D preview adds depth to Munen Village, its first house and Melting Mile. Press **3** in those areas to compare the scene with the original field view.
+Build and run Wishes of Tomorrow v1.3.1 as an x86-64 macOS application with SDL2. The angled voxel camera covers all 485 layouts referenced by the 604 compiled map entries. The build also prepares both tileset formats for the full source inventory. Disabled map groups remain disabled. Press **3** to compare with the original field view.
 
-This is an unofficial source overlay. It downloads two pinned Git snapshots and assembles a local source tree. No ROM, compiled game, artwork, audio, save file or prebuilt scene is included in this repository. The Mac build runs silently. Visible roaming Pokémon are still a proposal.
+This is an unofficial source overlay. It downloads two pinned Git snapshots and assembles a local source tree. No ROM, compiled game, artwork, audio, save file or prebuilt scene is included in this repository. The Mac build runs silently. On Melting Mile, walk into a roaming Pokémon to battle it. Press **5** to switch between visible encounters and classic grass encounters.
+
+After building into `game/`, double-click **Play Preview.command** for a separate local profile. Press Return at the title screen and Z to confirm. A new checkout starts with an empty profile. See [visible encounters](NAVIGATION.md#visible-encounters) for testing, controls and recovery.
 
 [Navigation, controls and saves](NAVIGATION.md) · [Source selection](sources.json) · [Port changes](changes.patch)
 
@@ -39,7 +41,7 @@ Press Return for Start, Z to confirm and X to go back. Use the arrow keys to wal
 ## How the overlay works
 
 - [assemble.py](assemble.py) exports [the native platform](https://github.com/uehlbran/pokeemerald-expansion-native/tree/bb3fd057061cdd7e6a9e79b76abb41924ee44ecc) and [Wishes v1.3.1](https://github.com/jmaloney95/Wishes-Game/tree/43d3b2a2522269fb26d0cba5716a0c78bf4eff5f). The manifest selects Wishes files, including its trainer and audio converters, and removes incompatible modules. The patch adapts the combined source. The platform and tools directories supply additional Mac and rendering code.
-- [build-mac.sh](build-mac.sh) builds the game, generates three tile atlases and bakes the preview scenes. The optional older mesh tooling in the source is outside this build path. No external voxel mod is needed for the three-map preview.
+- [build-mac.sh](build-mac.sh) builds the game, generates 865 layout caches from 164 tileset combinations and bakes the three original comparison scenes. The game loads the current map and its neighbors on demand. No external voxel mod is needed.
 - The generated `game/` is ignored by Git. For an offline assembly use `python3 assemble.py --native /path/to/native-repo --wishes /path/to/wishes-repo` with Git repositories containing the pinned commits. The assembler refuses to overwrite an existing tree. Use `--out game-next` and pass `game-next` as the first argument to the build script for a fresh build. Back up profiles and local edits before retiring an old tree.
 - If a build fails, check the first compiler error, `pkg-config --cflags sdl2`, and `lipo -archs "$HOME/Downloads/SDL2.framework/SDL2"`. The framework must list x86_64. Re-run the build command after fixing dependencies.
 

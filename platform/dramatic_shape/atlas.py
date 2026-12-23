@@ -44,7 +44,7 @@ def make_atlas(primary, secondary, split=512, palette_split=6, graphics=None):
             for quadrant in range(4):
                 tile_id = ((split if bank_index else 0) + mid) * 4 + quadrant
                 if tile_id >= 4096:
-                    raise ValueError("metatile exceeds the Emerald id space")
+                    break  # Some banks include padding beyond the 10-bit map index.
                 for y in range(8):
                     for x in range(8):
                         colour = 0

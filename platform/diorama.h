@@ -4,7 +4,7 @@
 /* A north-up pinhole camera aimed at the player's ground position.
  * Z is scaled so a 16px ground tile at the target retains its native
  * pixel pitch. Eye-space d is positive, with nearer surfaces smaller. */
-#define DIORAMA_FOCAL 196.0f
+#define DIORAMA_FOCAL 420.0f
 #define DIORAMA_SIN 0.70710678f
 #define DIORAMA_COS 0.70710678f
 struct diorama_point { float x,y,d; };
