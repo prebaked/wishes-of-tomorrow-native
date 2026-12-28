@@ -1,0 +1,1657 @@
+--- a/asm/macros/event.inc
++++ b/asm/macros/event.inc
+@@ -764,16 +764,16 @@
+ 	.byte trainerbattle_flags
+ 	.byte \localIdA             @ objEventLocalIdA
+ 	.2byte \trainer_a           @ opponentA
+-	.4byte \intro_text_a        @ introTextA
+-	.4byte \lose_text_a         @ defeatTextA
+-	.4byte \event_script_a      @ retAddrA
++	.8byte \intro_text_a        @ introTextA
++	.8byte \lose_text_a         @ defeatTextA
++	.8byte \event_script_a      @ retAddrA
+ 	.byte  \localIdB            @ objEventLocalIdB
+ 	.2byte \trainer_b           @ opponentB
+-	.4byte \intro_text_b        @ introTextB
+-	.4byte \lose_text_b         @ defeatTextB
+-	.4byte \event_script_b      @ retAddrB
+-	.4byte \victory_text        @ victoryText
+-	.4byte \cannot_battle       @ cannotBattle
++	.8byte \intro_text_b        @ introTextB
++	.8byte \lose_text_b         @ defeatTextB
++	.8byte \event_script_b      @ retAddrB
++	.8byte \victory_text        @ victoryText
++	.8byte \cannot_battle       @ cannotBattle
+ 	.byte \rival_battle_flags	@ rivalBattleFlags
+ 	.endm
+ 
+--- a/include/gba/defines.h
++++ b/include/gba/defines.h
+@@ -39,26 +39,26 @@
+ #define ALWAYS_INLINE inline __attribute__((always_inline))
+ #define NONNULL __attribute__((__nonnull__))
+ 
+-#define SOUND_INFO_PTR (*(struct SoundInfo **)0x43007FF0)
+-#define INTR_CHECK     (*(u16 *)0x43007FF8)
+-#define INTR_VECTOR    (*(u32 *)0x43007FFC)
++#define SOUND_INFO_PTR (*(struct SoundInfo **)(IOSBASE + 0x3007FF0))
++#define INTR_CHECK     (*(u16 *)(IOSBASE + 0x3007FF8))
++#define INTR_VECTOR    (*(u32 *)(IOSBASE + 0x3007FFC))
+ 
+ #define ROM_START 0x8000000
+ #define ROM_END 0xA000000
+ 
+-#define EWRAM_START 0x42000000
++#define EWRAM_START (IOSBASE + 0x2000000)
+ #define EWRAM_END   (EWRAM_START + 0x40000)
+-#define IWRAM_START 0x43000000
++#define IWRAM_START (IOSBASE + 0x3000000)
+ #define IWRAM_END   (IWRAM_START + 0x8000)
+ 
+-#define PLTT          0x45000000
++#define PLTT          (IOSBASE + 0x5000000)
+ #define BG_PLTT       PLTT
+ #define BG_PLTT_SIZE  0x200
+ #define OBJ_PLTT      (PLTT + BG_PLTT_SIZE)
+ #define OBJ_PLTT_SIZE 0x200
+ #define PLTT_SIZE     (BG_PLTT_SIZE + OBJ_PLTT_SIZE)
+ 
+-#define VRAM      0x46000000
++#define VRAM      (IOSBASE + 0x6000000)
+ #define VRAM_SIZE 0x18000
+ 
+ #define BG_VRAM           VRAM
+@@ -81,7 +81,7 @@
+ #define OBJ_VRAM1      (VRAM + 0x14000)
+ #define OBJ_VRAM1_SIZE 0x4000
+ 
+-#define OAM      0x47000000
++#define OAM      (IOSBASE + 0x7000000)
+ #define OAM_SIZE 0x400
+ 
+ #define ROM_HEADER_SIZE   0xC0
+--- a/include/gba/io_reg.h
++++ b/include/gba/io_reg.h
+@@ -1,7 +1,7 @@
+ #ifndef GUARD_GBA_IO_REG_H
+ #define GUARD_GBA_IO_REG_H
+ 
+-#define REG_BASE 0x44000000 // I/O register base address
++#define REG_BASE (IOSBASE + 0x4000000) // I/O register base address
+ 
+ // I/O register offsets
+ 
+--- a/include/global.h
++++ b/include/global.h
+@@ -111,13 +111,13 @@
+ #define T1_READ_8(ptr)  ((ptr)[0])
+ #define T1_READ_16(ptr) ((ptr)[0] | ((ptr)[1] << 8))
+ #define T1_READ_32(ptr) ((ptr)[0] | ((ptr)[1] << 8) | ((ptr)[2] << 16) | ((ptr)[3] << 24))
+-#define T1_READ_PTR(ptr) (u8 *) T1_READ_32(ptr)
++#define T1_READ_PTR(ptr) (u8 *) ios_ptr(T1_READ_32(ptr))
+ 
+ // T2_READ_8 is a duplicate to remain consistent with each group.
+ #define T2_READ_8(ptr)  ((ptr)[0])
+ #define T2_READ_16(ptr) ((ptr)[0] + ((ptr)[1] << 8))
+ #define T2_READ_32(ptr) ((ptr)[0] + ((ptr)[1] << 8) + ((ptr)[2] << 16) + ((ptr)[3] << 24))
+-#define T2_READ_PTR(ptr) (void *) T2_READ_32(ptr)
++#define T2_READ_PTR(ptr) (void *) ios_ptr(T2_READ_32(ptr))
+ 
+ #define PACK(data, shift, mask)   ( ((data) << (shift)) & (mask) )
+ #define UNPACK(data, shift, mask) ( ((data) & (mask)) >> (shift) )
+--- a/include/scanline_effect.h
++++ b/include/scanline_effect.h
+@@ -5,14 +5,14 @@
+ #define SCANLINE_EFFECT_DMACNT_16BIT (((DMA_ENABLE | DMA_START_HBLANK | DMA_REPEAT | DMA_SRC_INC | DMA_DEST_INC | DMA_16BIT | DMA_DEST_RELOAD) << 16) | 1)
+ #define SCANLINE_EFFECT_DMACNT_32BIT (((DMA_ENABLE | DMA_START_HBLANK | DMA_REPEAT | DMA_SRC_INC | DMA_DEST_INC | DMA_32BIT | DMA_DEST_RELOAD) << 16) | 1)
+ 
+-#define SCANLINE_EFFECT_REG_BG0HOFS (REG_ADDR_BG0HOFS - REG_ADDR_BG0HOFS)
+-#define SCANLINE_EFFECT_REG_BG0VOFS (REG_ADDR_BG0VOFS - REG_ADDR_BG0HOFS)
+-#define SCANLINE_EFFECT_REG_BG1HOFS (REG_ADDR_BG1HOFS - REG_ADDR_BG0HOFS)
+-#define SCANLINE_EFFECT_REG_BG1VOFS (REG_ADDR_BG1VOFS - REG_ADDR_BG0HOFS)
+-#define SCANLINE_EFFECT_REG_BG2HOFS (REG_ADDR_BG2HOFS - REG_ADDR_BG0HOFS)
+-#define SCANLINE_EFFECT_REG_BG2VOFS (REG_ADDR_BG2VOFS - REG_ADDR_BG0HOFS)
+-#define SCANLINE_EFFECT_REG_BG3HOFS (REG_ADDR_BG3HOFS - REG_ADDR_BG0HOFS)
+-#define SCANLINE_EFFECT_REG_BG3VOFS (REG_ADDR_BG3VOFS - REG_ADDR_BG0HOFS)
++#define SCANLINE_EFFECT_REG_BG0HOFS (REG_OFFSET_BG0HOFS - REG_OFFSET_BG0HOFS)
++#define SCANLINE_EFFECT_REG_BG0VOFS (REG_OFFSET_BG0VOFS - REG_OFFSET_BG0HOFS)
++#define SCANLINE_EFFECT_REG_BG1HOFS (REG_OFFSET_BG1HOFS - REG_OFFSET_BG0HOFS)
++#define SCANLINE_EFFECT_REG_BG1VOFS (REG_OFFSET_BG1VOFS - REG_OFFSET_BG0HOFS)
++#define SCANLINE_EFFECT_REG_BG2HOFS (REG_OFFSET_BG2HOFS - REG_OFFSET_BG0HOFS)
++#define SCANLINE_EFFECT_REG_BG2VOFS (REG_OFFSET_BG2VOFS - REG_OFFSET_BG0HOFS)
++#define SCANLINE_EFFECT_REG_BG3HOFS (REG_OFFSET_BG3HOFS - REG_OFFSET_BG0HOFS)
++#define SCANLINE_EFFECT_REG_BG3VOFS (REG_OFFSET_BG3VOFS - REG_OFFSET_BG0HOFS)
+ 
+ struct ScanlineEffectParams
+ {
+--- a/include/script.h
++++ b/include/script.h
+@@ -41,8 +41,8 @@
+ void ScriptReturn(struct ScriptContext *ctx);
+ u16 ScriptReadHalfword(struct ScriptContext *ctx);
+ u16 ScriptPeekHalfword(struct ScriptContext *ctx);
+-u32 ScriptReadWord(struct ScriptContext *ctx);
+-u32 ScriptPeekWord(struct ScriptContext *ctx);
++unsigned long ScriptReadWord(struct ScriptContext *ctx);
++unsigned long ScriptPeekWord(struct ScriptContext *ctx);
+ void LockPlayerFieldControls(void);
+ void UnlockPlayerFieldControls(void);
+ bool8 ArePlayerFieldControlsLocked(void);
+--- a/include/window.h
++++ b/include/window.h
+@@ -67,8 +67,8 @@
+ void FillWindowPixelBuffer(u32 windowId, u8 fillValue);
+ void ScrollWindow(u32 windowId, u8 direction, u8 distance, u8 fillValue);
+ void CallWindowFunction(u32 windowId, void ( *func)(u8, u8, u8, u8, u8, u8));
+-bool32 SetWindowAttribute(u32 windowId, u32 attributeId, u32 value);
+-u32 GetWindowAttribute(u32 windowId, u32 attributeId);
++bool32 SetWindowAttribute(u32 windowId, u32 attributeId, uintptr_t value);
++uintptr_t GetWindowAttribute(u32 windowId, u32 attributeId);
+ u32 AddWindow8Bit(const struct WindowTemplate *template);
+ void FillWindowPixelBuffer8Bit(u32 windowId, u8 fillValue);
+ void FillWindowPixelRect8Bit(u32 windowId, u8 fillValue, u16 x, u16 y, u16 width, u16 height);
+--- a/platform/debug_channel.c
++++ b/platform/debug_channel.c
+@@ -15,11 +15,7 @@
+ #include <stddef.h>
+ #include <string.h>
+ 
+-_Static_assert(DEBUG_CHANNEL_STRING_ADDRESS >= GBA_MGBA_DEBUG_BASE
+-                   && DEBUG_CHANNEL_STRING_ADDRESS + DEBUG_CHANNEL_STRING_SIZE <= DEBUG_CHANNEL_FLAGS_ADDRESS,
+-               "STRING lies in the debug page, below FLAGS");
+-_Static_assert(DEBUG_CHANNEL_ENABLE_ADDRESS + sizeof(uint16_t) <= GBA_MGBA_DEBUG_BASE + GBA_MGBA_DEBUG_SIZE,
+-               "ENABLE lies in the debug page");
++_Static_assert(0x600 + DEBUG_CHANNEL_STRING_SIZE <= 0x700 && 0x782 <= GBA_MGBA_DEBUG_SIZE, "debug offsets");
+ 
+ static struct {
+     FILE *out;    /* NULL: not initialised */
+--- a/platform/frame.c
++++ b/platform/frame.c
+@@ -21,6 +21,7 @@
+ #include "flash.h"
+ #include "fullscreen.h"
+ #include "frame_pacer.h"
++#include "../../WishesTrace.h"
+ #ifdef __APPLE__
+ #include <SDL_events.h>
+ #endif
+@@ -283,19 +284,38 @@
+  * game after this frame as closing the window does, fast-forward's, and
+  * fullscreen's. A controller that cannot be opened is reported by input and
+  * play goes on with the others. */
++#include "wishes_shortcuts.h"
++void wishes_shortcut(enum WishesShortcut action)
++{
++    extern void WishesToggleVoxel(void), WishesToggleCamera(void), WishesWildToggle(void);
++    extern int wishes_voxel_active(void), wishes_reference_active(void), wishes_visible_active(void);
++    switch (action) {
++    case WISHES_VOXEL:
++        WishesToggleVoxel();
++        wishes_banner(wishes_voxel_active() ? "Voxels on" : "Voxels off");
++        break;
++    case WISHES_CAMERA:
++        WishesToggleCamera();
++        wishes_banner(wishes_reference_active() ? "Camera: reference" : "Camera: alternate");
++        break;
++    case WISHES_ENCOUNTERS:
++        WishesWildToggle();
++        wishes_banner(wishes_visible_active() ? "Visible encounters" : "Classic encounters");
++        break;
++    }
++}
++
+ static void on_sdl_event(const union SDL_Event *event, void *context)
+ {
+-#ifdef __APPLE__
+-    extern void WishesWildToggle(void) __attribute__((weak_import));
+-    if (event->type == SDL_KEYDOWN && !event->key.repeat && event->key.keysym.scancode == SDL_SCANCODE_5 && WishesWildToggle)
+-        WishesWildToggle();
+-    extern void WishesToggleVoxel(void);
+-    extern void WishesToggleCamera(void);
+-    if (event->type == SDL_KEYDOWN && !event->key.repeat && event->key.keysym.scancode == SDL_SCANCODE_4)
+-        WishesToggleCamera();
+-    if (event->type == SDL_KEYDOWN && !event->key.repeat && event->key.keysym.scancode == SDL_SCANCODE_3)
+-        WishesToggleVoxel();
+-#endif
++    if (wishes_controller_event(event)) return;
++    if (event->type == SDL_KEYDOWN && !event->key.repeat) {
++        switch (event->key.keysym.scancode) {
++        case SDL_SCANCODE_3: wishes_shortcut(WISHES_VOXEL); break;
++        case SDL_SCANCODE_4: wishes_shortcut(WISHES_CAMERA); break;
++        case SDL_SCANCODE_5: wishes_shortcut(WISHES_ENCOUNTERS); break;
++        default: break;
++        }
++    }
+     (void)context;
+     (void)input_handle_event(event);
+     const struct controller_edge edge = controller_handle_event(event);
+@@ -345,9 +365,11 @@
+                       "frame: the save file could not be stored; the game's save is only in memory, "
+                       "retrying in %u frames\n",
+                       FRAME_SAVE_RETRY_FRAMES);
++        wishes_trace("manual save failed f=%u",frame_count());
+         frame.save_retry_wait = FRAME_SAVE_RETRY_FRAMES;
+         return -1;
+     }
++    wishes_trace("save stored f=%u",frame_count());
+     frame.save_pending = false;
+     return 0;
+ }
+@@ -405,6 +427,7 @@
+     }
+     if (frame.exit_requested)
+         return FRAME_EXIT;
++    wishes_trace_frame();
+     run_visible_lines();
+ #if defined(__APPLE__)
+     extern void WishesPresentOverworld(uint16_t *pixels);
+--- a/platform/gba_memmap.h
++++ b/platform/gba_memmap.h
+@@ -29,18 +29,18 @@
+ 
+ /* GBATEK "GBA Memory Map", General Internal Memory:
+  * 02000000-0203FFFF "WRAM - On-board Work RAM (256 KBytes)", known as EWRAM. */
+-#define GBA_EWRAM_BASE UINT32_C(0x40000000 + 0x2000000)
++#define GBA_EWRAM_BASE (IOSBASE + 0x2000000)
+ #define GBA_EWRAM_SIZE UINT32_C(0x00040000)
+ 
+ /* GBATEK "GBA Memory Map": 03000000-03007FFF "WRAM - On-chip Work RAM
+  * (32 KBytes)", known as IWRAM. */
+-#define GBA_IWRAM_BASE UINT32_C(0x40000000 + 0x3000000)
++#define GBA_IWRAM_BASE (IOSBASE + 0x3000000)
+ #define GBA_IWRAM_SIZE UINT32_C(0x00008000)
+ 
+ /* GBATEK "GBA Memory Map": 04000000-040003FE "I/O Registers"; the block is
+  * 1 KiB (the last register is the halfword at 040003FE). Mapped natively as
+  * one 4 KiB page. */
+-#define GBA_IO_BASE UINT32_C(0x40000000 + 0x4000000)
++#define GBA_IO_BASE (IOSBASE + 0x4000000)
+ #define GBA_IO_SIZE UINT32_C(0x00000400)
+ 
+ /* Not GBATEK: mGBA's debug registers, STRING at 04FFF600 (256 bytes), FLAGS
+@@ -48,21 +48,21 @@
+  * include/mgba/internal/gba/io.h; docs/research/test-runner-protocol.md).
+  * Expansion's test runner prints through them. The region is the whole 4 KiB
+  * page that holds them, inside GBATEK's unused 04000400-04FFFFFF. */
+-#define GBA_MGBA_DEBUG_BASE UINT32_C(0x40000000 + 0x4fff000)
++#define GBA_MGBA_DEBUG_BASE (IOSBASE + 0x4fff000)
+ #define GBA_MGBA_DEBUG_SIZE UINT32_C(0x00001000)
+ 
+ /* GBATEK "GBA Memory Map", Internal Display Memory:
+  * 05000000-050003FF "BG/OBJ Palette RAM (1 Kbyte)". Mapped as one 4 KiB page. */
+-#define GBA_PALETTE_RAM_BASE UINT32_C(0x40000000 + 0x5000000)
++#define GBA_PALETTE_RAM_BASE (IOSBASE + 0x5000000)
+ #define GBA_PALETTE_RAM_SIZE UINT32_C(0x00000400)
+ 
+ /* GBATEK "GBA Memory Map": 06000000-06017FFF "VRAM - Video RAM (96 KBytes)". */
+-#define GBA_VRAM_BASE UINT32_C(0x40000000 + 0x6000000)
++#define GBA_VRAM_BASE (IOSBASE + 0x6000000)
+ #define GBA_VRAM_SIZE UINT32_C(0x00018000)
+ 
+ /* GBATEK "GBA Memory Map": 07000000-070003FF "OAM - OBJ Attributes (1 Kbyte)".
+  * Mapped as one 4 KiB page. */
+-#define GBA_OAM_BASE UINT32_C(0x40000000 + 0x7000000)
++#define GBA_OAM_BASE (IOSBASE + 0x7000000)
+ #define GBA_OAM_SIZE UINT32_C(0x00000400)
+ 
+ /* GBATEK "GBA Memory Map", External Memory: 0E000000-0E00FFFF "Game Pak SRAM
+@@ -71,7 +71,7 @@
+  * "128 KBytes - 1Mbit Flash ROM", seen through that window one 64K bank at a
+  * time. The native region backs the whole chip, both banks contiguous, so the
+  * save container can persist it as one image. */
+-#define GBA_SRAM_BASE UINT32_C(0x40000000 + 0xe000000)
++#define GBA_SRAM_BASE (IOSBASE + 0xe000000)
+ #define GBA_SRAM_SIZE UINT32_C(0x00020000)
+ 
+ /* I/O registers more than one module reads, as offsets from GBA_IO_BASE.
+--- a/platform/host_darwin_mem.c
++++ b/platform/host_darwin_mem.c
+@@ -18,7 +18,7 @@
+  */
+ #include <inttypes.h>
+ #include <mach/mach.h>
+-#include <mach/mach_vm.h>
++unsigned char ios_ram[0xe020000] __attribute__((aligned(16384)));
+ #include <stdint.h>
+ #include <stdio.h>
+ #include <string.h>
+@@ -33,39 +33,7 @@
+ 
+ int gba_memmap_reserve(void)
+ {
+-    static const struct { uintptr_t base; size_t size; } region_layout[GBA_REGION_COUNT] = {
+-        [GBA_REGION_EWRAM] = {GBA_EWRAM_BASE, GBA_EWRAM_SIZE},
+-        [GBA_REGION_IWRAM] = {GBA_IWRAM_BASE, GBA_IWRAM_SIZE},
+-        [GBA_REGION_IO] = {GBA_IO_BASE, 0x1000},
+-        [GBA_REGION_MGBA_DEBUG] = {GBA_MGBA_DEBUG_BASE, GBA_MGBA_DEBUG_SIZE},
+-        [GBA_REGION_PALETTE_RAM] = {GBA_PALETTE_RAM_BASE, 0x1000},
+-        [GBA_REGION_VRAM] = {GBA_VRAM_BASE, GBA_VRAM_SIZE},
+-        [GBA_REGION_OAM] = {GBA_OAM_BASE, 0x1000},
+-        [GBA_REGION_SRAM] = {GBA_SRAM_BASE, GBA_SRAM_SIZE},
+-    };
+-    for (int id = GBA_REGION_NONE + 1; id < GBA_REGION_COUNT; id++) {
+-        if (reserved[id])
+-            continue;
+-        const uintptr_t base = region_layout[id].base;
+-        const size_t size = region_layout[id].size;
+-        /* Clear any mapping that already occupies the fixed GBA address
+-         * (dylibs, the loader, a prior reservation) so MAP_FIXED cannot fail.
+-         * Deallocating free address space is idempotent and safe. */
+-        /* The game is linked tiny-pagezero, so the region bases (0x20000000
+-         * and up) are in free, mappable space. Plain mmap(MAP_FIXED) works
+-         * there (mach_vm_allocate's deallocate+OVERWRITE path is unreliable). */
+-        void *mapped = mmap((void *)base, size, PROT_READ | PROT_WRITE,
+-                            MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+-        if (mapped == MAP_FAILED || mapped != (void *)base) {
+-            (void)fprintf(stderr, "gba_memmap: mmap region %d at 0x%08" PRIxPTR " failed\n", id, base);
+-            return -1;
+-        }
+-        (void)fprintf(stderr, "gba_memmap: reserved region %d at 0x%llx\n",
+-                      id, (unsigned long long)base);
+-        /* Zero the fresh region. */
+-        memset((void *)base, 0, size);
+-        reserved[id] = true;
+-    }
++    for (int id=1;id<GBA_REGION_COUNT;id++) reserved[id]=true;
+     return 0;
+ }
+ 
+@@ -90,22 +58,8 @@
+ {
+     /* The battle runner's stack: one 1 MiB mapping below 2^27 (game_hooks.h).
+      * Reserved lazily on first use. */
+-    static void *stack = NULL;
+-    if (stack == NULL) {
+-        /* Rosetta can place translated SDL code at 64 MiB. Ask for a
+-         * low free range without replacing an existing mapping. */
+-        const size_t size = 1024u * 1024u;
+-        void *candidate = mmap((void *)UINT32_C(0x07000000), size,
+-                               PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+-        if (candidate == MAP_FAILED)
+-            return (struct host_span){0, 0};
+-        if ((uintptr_t)candidate >= (UINT32_C(1) << 27) - size) {
+-            munmap(candidate, size);
+-            return (struct host_span){0, 0};
+-        }
+-        stack = candidate;
+-    }
+-    return host_span_of(stack, (unsigned char *)stack + 1024u * 1024u);
++    static unsigned char stack[1048576];
++    return host_span_of(stack,stack+sizeof(stack));
+ }
+ 
+ /* The malloc allocation-site base (src/malloc.c): on Linux the GNU linker
+--- a/platform/input.c
++++ b/platform/input.c
+@@ -12,6 +12,7 @@
+  * this module's own and single-threaded: only the main thread calls in.
+  */
+ #include "input.h"
++#include "wishes_shortcuts.h"
+ 
+ #include <SDL.h>
+ #include <stdbool.h>
+@@ -138,6 +139,50 @@
+     *reg = input_keys_to_keyinput(keys_active_high);
+ }
+ 
++// Keep the modifier and consumed button releases local to each controller.
++struct chord { bool lb,used,tap; Uint32 start,consumed; };
++static struct chord chords[INPUT_MAX_CONTROLLERS];
++bool wishes_controller_event(const SDL_Event *e)
++{
++    if (e->type==SDL_WINDOWEVENT && e->window.event==SDL_WINDOWEVENT_FOCUS_LOST)
++        SDL_zeroa(chords);
++    if (e->type!=SDL_CONTROLLERBUTTONDOWN && e->type!=SDL_CONTROLLERBUTTONUP) return false;
++    SDL_GameController *pad=SDL_GameControllerFromInstanceID(e->cbutton.which);
++    if (!pad) return false;
++    for (size_t i=0;i<INPUT_MAX_CONTROLLERS;i++) {
++        if (state.controllers[i]!=pad) continue;
++        struct chord *c=&chords[i];
++        bool down=e->type==SDL_CONTROLLERBUTTONDOWN;
++        int button=e->cbutton.button;
++        if (button==SDL_CONTROLLER_BUTTON_LEFTSHOULDER) {
++            if (down && !c->lb) {
++                c->start=SDL_GetTicks(); c->used=false; c->tap=false;
++            } else if (!down && c->lb && !c->used) c->tap=true;
++            c->lb=down;
++            return false;
++        }
++        enum WishesShortcut action;
++        switch (button) {
++        case SDL_CONTROLLER_BUTTON_X: action=WISHES_VOXEL; break;
++        case SDL_CONTROLLER_BUTTON_Y: action=WISHES_CAMERA; break;
++        case SDL_CONTROLLER_BUTTON_B: action=WISHES_ENCOUNTERS; break;
++        default: return false;
++        }
++        Uint32 bit=1u<<button;
++        if (c->consumed & bit) {
++            if (!down) c->consumed &= ~bit;
++            return true;
++        }
++        if (down && (c->lb || SDL_GameControllerGetButton(pad,SDL_CONTROLLER_BUTTON_LEFTSHOULDER))) {
++            c->consumed |= bit;
++            c->used=true;
++            wishes_shortcut(action);
++            return true;
++        }
++    }
++    return false;
++}
++
+ static struct input_pad_state read_pad(SDL_GameController *controller)
+ {
+     struct input_pad_state pad = {0};
+@@ -156,8 +201,27 @@
+     return pad;
+ }
+ 
++extern int padcheck;
++static SDL_Joystick *testpad;
+ static uint16_t read_host_keys(void)
+ {
++    static unsigned ticks;
++    if(testpad) {
++        ++ticks;
++        if (padcheck==2) {
++            unsigned t=ticks%40;
++            int k=(int)(ticks/40)-1;
++            int face=k<2?SDL_CONTROLLER_BUTTON_X:k<4?SDL_CONTROLLER_BUTTON_Y:SDL_CONTROLLER_BUTTON_B;
++            bool pair=k>=0 && k<6;
++            SDL_JoystickSetVirtualButton(testpad,SDL_CONTROLLER_BUTTON_LEFTSHOULDER,(pair || k==7) && t>=2 && t<8);
++            for (int b=SDL_CONTROLLER_BUTTON_B;b<=SDL_CONTROLLER_BUTTON_Y;b++)
++                SDL_JoystickSetVirtualButton(testpad,b,(pair && face==b && t>=4 && t<13) || (k==6 && b==SDL_CONTROLLER_BUTTON_B && t>=4 && t<9));
++        } else {
++        SDL_JoystickSetVirtualButton(testpad, SDL_CONTROLLER_BUTTON_START,ticks>=180 && ticks<187);
++        SDL_JoystickSetVirtualButton(testpad, SDL_CONTROLLER_BUTTON_A,ticks>=295 && ticks<301);
++        }
++        SDL_GameControllerUpdate();
++    }
+     int numkeys = 0;
+     const uint8_t *keyboard = SDL_GetKeyboardState(&numkeys);
+     if (keyboard == NULL && !state.reported_no_keyboard_state) {
+@@ -168,9 +232,15 @@
+     for (size_t i = 0; i < INPUT_MAX_CONTROLLERS; i++) {
+         if (state.controllers[i] != NULL) {
+             struct input_pad_state pad = read_pad(state.controllers[i]);
++            struct chord *c=&chords[i];
++            if ((c->consumed & (1u<<SDL_CONTROLLER_BUTTON_B)) || pad.left_shoulder) pad.b=0;
++            // Brief chord window. Short solo LB taps still send one frame of L.
++            pad.left_shoulder=c->tap || (c->lb && !c->used && SDL_GetTicks()-c->start>=150);
++            c->tap=false;
+             keys = (uint16_t)(keys | input_pad_to_keys(&pad));
+         }
+     }
++    if(testpad && keys) fprintf(stderr,"pad %u mask %x\n",ticks,keys);
+     return keys;
+ }
+ 
+@@ -198,6 +268,7 @@
+     }
+     for (size_t i = 0; i < INPUT_MAX_CONTROLLERS; i++) {
+         if (state.controllers[i] == NULL) {
++            SDL_zero(chords[i]);
+             state.controllers[i] = controller;
+             return 0;
+         }
+@@ -248,6 +319,10 @@
+         return 0;
+     }
+     state.controller_subsystem = true;
++    if(padcheck){
++        int j=SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER,SDL_CONTROLLER_AXIS_MAX,SDL_CONTROLLER_BUTTON_MAX,0);
++        if(j>=0)testpad=SDL_JoystickOpen(j);
++    }
+     return open_present_controllers();
+ }
+ 
+--- a/platform/inspect.c
++++ b/platform/inspect.c
+@@ -452,3 +452,56 @@
+     index -= STATE_FACT_COUNT;
+     return index < inspect_menu_fact_count ? inspect_menu_facts[index].name : NULL;
+ }
++
++// Main-thread snapshots only. Numeric game state, no names or save contents.
++#include "../../WishesTrace.h"
++#include "battle_setup.h"
++#include <mach/mach.h>
++#include <time.h>
++static uintptr_t trace_offset(uintptr_t p) {
++    uintptr_t base=(uintptr_t)ios_origin;
++    return p>=base && p-base<0x12000000 ? p-base : 0;
++}
++void wishes_trace_frame(void)
++{
++    static uintptr_t priorCB, priorBattle;
++    static unsigned next, lastFlags, lastState, lastMap, lastMove, lastTurn;
++    static uint64_t lastTime;
++    unsigned frame=frame_count();
++    uint64_t now=clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++    uint64_t gap=lastTime ? (now-lastTime)/1000000 : 0;
++    lastTime=now;
++    uintptr_t cb=(uintptr_t)gMain.callback2;
++    uintptr_t battle=gMain.inBattle ? (uintptr_t)gBattleMainFunc : 0;
++    unsigned flags=gMain.inBattle | (gPaletteFade.active<<1) | (ScriptContext_IsEnabled()<<2);
++    unsigned map=inspect_save_blocks_ready() ? ((unsigned)(uint8_t)gSaveBlock1Ptr->location.mapGroup<<8) |
++                    (uint8_t)gSaveBlock1Ptr->location.mapNum : 0xffff;
++    unsigned move=gMain.inBattle ? gCurrentMove : 0, turn=gMain.inBattle ? gBattleTurnCounter : 0;
++    if (cb==priorCB && battle==priorBattle && flags==lastFlags && lastMap==map &&
++        lastState==gMain.state && move==lastMove && turn==lastTurn && (int32_t)(frame-next)<0 && gap<300)
++        return;
++    priorCB=cb;priorBattle=battle;lastFlags=flags;lastMap=map;lastState=gMain.state;
++    lastMove=move;lastTurn=turn;next=frame+(gMain.inBattle ? 30 : 120);
++    char state[256],detail[300]="";
++    const char *name=inspect_find_known_callback(known_callbacks,sizeof known_callbacks/sizeof known_callbacks[0],cb);
++    snprintf(state,sizeof(state),"f=%u cb=%s+%lx state=%u vb=+%lx map=%u.%u pos=%d,%d starter=%u script=%u fade=%u save=%u gap_ms=%llu",
++        frame,name?name:"other",(unsigned long)trace_offset(cb),gMain.state,
++        (unsigned long)trace_offset((uintptr_t)gMain.vblankCallback),map>>8,map&255,
++        map==0xffff?0:gSaveBlock1Ptr->pos.x,map==0xffff?0:gSaveBlock1Ptr->pos.y,
++        var_value(VAR_STARTER_CHOICE),flags>>2,(flags>>1)&1,(unsigned)gSaveCounter,(unsigned long long)gap);
++    if(gMain.inBattle)
++        snprintf(detail,sizeof(detail)," trainer=%u type=%x main=+%lx bs=+%lx turn=%u move=%u attacker=%u target=%u controllers=%x species=%u,%u hp=%u,%u abilities=%u,%u outcome=%u",
++            TRAINER_BATTLE_PARAM.opponentA,gBattleTypeFlags,(unsigned long)trace_offset(battle),
++            (unsigned long)trace_offset((uintptr_t)gBattlescriptCurrInstr),turn,move,gBattlerAttacker,gBattlerTarget,
++            gBattleControllerExecFlags,gBattleMons[0].species,gBattleMons[1].species,
++            gBattleMons[0].hp,gBattleMons[1].hp,gBattleMons[0].ability,gBattleMons[1].ability,gBattleOutcome);
++    wishes_trace("%s battle=%u%s",state,flags&1,detail);
++    static unsigned sample;
++    if((int32_t)(frame-sample)>=0 || gap>=300) {
++        sample=frame+600;
++        task_vm_info_data_t vm;
++        mach_msg_type_number_t count=TASK_VM_INFO_COUNT;
++        if(task_info(mach_task_self(),TASK_VM_INFO,(task_info_t)&vm,&count)==KERN_SUCCESS)
++            wishes_trace("memory f=%u footprint_kb=%llu",frame,(unsigned long long)vm.phys_footprint/1024);
++    }
++}
+--- a/platform/m4a/m4a_commands.c
++++ b/platform/m4a/m4a_commands.c
+@@ -89,7 +89,7 @@
+     const u8 *arg = track->cmdPtr;
+     u32 target = ComposeLe32(IsReadAllowed(arg) ? arg[0] : (u8)0, arg[1], arg[2], arg[3]);
+ 
+-    track->cmdPtr = (u8 *)(uintptr_t)target;
++    track->cmdPtr = (u8 *)ios_ptr(target);
+ }
+ 
+ static void FlagChange(struct MusicPlayerTrack *track, u8 change)
+--- a/platform/m4a/m4a_note.c
++++ b/platform/m4a/m4a_note.c
+@@ -63,7 +63,7 @@
+ {
+     u32 address = ComposeLe32(tone->attack, tone->decay, tone->sustain, tone->release);
+ 
+-    return (const u8 *)(uintptr_t)address;
++    return (const u8 *)ios_ptr(address);
+ }
+ 
+ /* Key, velocity and gate-time extension, each present only while the
+--- a/platform/main.c
++++ b/platform/main.c
+@@ -211,7 +211,7 @@
+     /* macOS graft: SDL_OpenAudioDevice can hang under headless/Rosetta, and
+      * game audio is currently stubbed; run silent (no device) on Apple. */
+     (void)o;
+-    return audio_init(FRAME_AUDIO_SAMPLE_RATE_HZ, AUDIO_SILENT);
++    return audio_init(FRAME_AUDIO_SAMPLE_RATE_HZ, o->silent ? AUDIO_SILENT : AUDIO_DEVICE);
+ #else
+     return audio_init(FRAME_AUDIO_SAMPLE_RATE_HZ, o->silent ? AUDIO_SILENT : AUDIO_DEVICE);
+ #endif
+@@ -353,6 +353,8 @@
+     switch (status) {
+     case SAVE_FILE_OK:
+     case SAVE_FILE_NEW:
++        extern void wishes_restore_image(void *);
++        wishes_restore_image(flash_image());
+         return 0;
+     case SAVE_FILE_FOREIGN_LAYOUT:
+         if (save_file_loaded_layout(&layout) && layout.layout_id == SAVE_FILE_LAYOUT_ID)
+--- a/platform/north_scene.c
++++ b/platform/north_scene.c
+@@ -471,3 +471,6 @@
+     if(raw) fwrite(pixels,sizeof(*pixels),W*H,raw);
+ }
+ #endif
++
++// XD shortcut feedback
++int wishes_reference_active(void) { return reference_camera; }
+--- a/platform/script_tag.h
++++ b/platform/script_tag.h
+@@ -45,13 +45,13 @@
+ /* True if the tag is on the pointer. */
+ static inline bool script_tag_is_set(uintptr_t pointer)
+ {
+-    return (pointer & SCRIPT_TAG) != 0;
++    return (pointer-(uintptr_t)ios_origin) >= SCRIPT_TAG && (pointer-(uintptr_t)ios_origin) < SCRIPT_TAG*2;
+ }
+ 
+ /* The pointer without the tag (unchanged if it has none). */
+ static inline uintptr_t script_tag_strip(uintptr_t pointer)
+ {
+-    return pointer & ~(uintptr_t)SCRIPT_TAG;
++    return script_tag_is_set(pointer) ? pointer-SCRIPT_TAG : pointer;
+ }
+ 
+ /* A function pointer without the tag, as the same type. */
+--- a/platform/shape_world.c
++++ b/platform/shape_world.c
+@@ -157,3 +157,6 @@
+         if (wishes_layers[y][x]==254) pixels[y*WIDTH+x]=original[y*WIDTH+x];
+ }
+ #endif
++
++// XD shortcut feedback
++int wishes_voxel_active(void) { return voxel_enabled; }
+--- a/platform/video.c
++++ b/platform/video.c
+@@ -34,6 +34,9 @@
+ #include <string.h>
+ 
+ #include <SDL.h>
++#include "wishes_fit.h"
++extern void wishes_sync_drawable(SDL_Renderer *);
++extern void wishes_rotation_check(SDL_Renderer *, int, int, SDL_Rect);
+ 
+ #include "fastforward.h"
+ #include "font.h"
+@@ -161,10 +164,7 @@
+     state.renderer = SDL_CreateRenderer(state.window, -1, 0);
+     if (state.renderer == NULL)
+         return sdl_error("SDL_CreateRenderer");
+-    if (SDL_RenderSetLogicalSize(state.renderer, (int)VIDEO_WIDTH, (int)VIDEO_HEIGHT) != 0)
+-        return sdl_error("SDL_RenderSetLogicalSize");
+-    if (SDL_RenderSetIntegerScale(state.renderer, SDL_TRUE) != 0)
+-        return sdl_error("SDL_RenderSetIntegerScale");
++    SDL_SetRenderDrawColor(state.renderer, 0, 0, 0, 255);
+     state.texture = SDL_CreateTexture(state.renderer, VIDEO_TEXTURE_FORMAT, SDL_TEXTUREACCESS_STREAMING,
+                                       (int)VIDEO_WIDTH, (int)VIDEO_HEIGHT);
+     if (state.texture == NULL)
+@@ -200,27 +200,84 @@
+     return 0;
+ }
+ 
++#include "font.h"
++#include "wishes_shortcuts.h"
++static const char *banner;
++static Uint64 expires;
++static unsigned banners;
++void wishes_banner(const char *label)
++{
++    banner=label;
++    expires=SDL_GetTicks64()+1500;
++    ++banners;
++    fprintf(stderr,"Shortcut %u %s\n",banners,label);
++}
++
++static const uint16_t *with_banner(const uint16_t *src)
++{
++    static uint16_t copy[240*160];
++    if (!banner || SDL_GetTicks64()>=expires) return src;
++    SDL_memcpy(copy,src,sizeof(copy));
++    int width=6*(int)SDL_strlen(banner)+16;
++    for (int y=0;y<18;y++) for (int x=0;x<width;x++) {
++        int u=x-9,v=y-5;
++        bool ink=u>=0 && u<width-16 && u%6<5 && (unsigned)v<8 &&
++                 (font_glyph_row(banner[u/6],v)&(16>>(u%6)));
++        copy[(y+136)*240+6+x]=ink?0x7fff:(x<3?0x37f0:0x28e6);
++    }
++    return copy;
++}
++
+ int video_present(const uint16_t *frame)
+ {
++    extern int padcheck;
++    static unsigned preview_count;
++    if (padcheck && ++preview_count==160) video_write_frame_ppm(frame,"Test/title.ppm");
++    if (padcheck && preview_count==460) video_write_frame_ppm(frame,"Test/controller.ppm");
+     if (!state.initialised || frame == NULL) {
+         (void)fprintf(stderr, MODULE ": video_present: not initialised or no frame\n");
+         return -1;
+     }
+     if (state.headless)
+         return 0;
+-    if (SDL_UpdateTexture(state.texture, NULL, frame, TEXTURE_PITCH) != 0)
++    /* UIKit can notify SDL before the Metal drawable changes size.
++     * Recompute from the drawable even when the last resize event is stale. */
++    int width, height;
++    wishes_sync_drawable(state.renderer);
++    if (SDL_GetRendererOutputSize(state.renderer, &width, &height) != 0)
++        return sdl_error("SDL_GetRendererOutputSize");
++    SDL_Rect view = wishes_fit(width, height);
++    if (!view.w || !view.h) return 0;
++    if (SDL_RenderSetViewport(state.renderer, &view) != 0)
++        return sdl_error("SDL_RenderSetViewport");
++    const uint16_t *shown=with_banner(frame);
++    if (padcheck==2) {
++        static unsigned last;
++        if ((shown!=frame && last!=banners) || (banner && shown==frame && last!=99)) {
++            last=shown==frame?99:banners;
++            char path[64];
++            SDL_snprintf(path,sizeof path,"Test/chord-%u.ppm",last);
++            video_write_frame_ppm(shown,path);
++            fprintf(stderr,"Feedback %u help=%d\n",last,overlay_shown());
++        }
++    }
++    if (SDL_UpdateTexture(state.texture, NULL, shown, TEXTURE_PITCH) != 0)
+         return sdl_error("SDL_UpdateTexture");
+     if (SDL_RenderClear(state.renderer) != 0)
+         return sdl_error("SDL_RenderClear");
+     if (SDL_RenderCopy(state.renderer, state.texture, NULL, NULL) != 0)
+         return sdl_error("SDL_RenderCopy");
++    const SDL_Rect box = state.indicator_place;
++    SDL_Rect indicator = {box.x * view.w / VIDEO_WIDTH, box.y * view.h / VIDEO_HEIGHT,
++                          box.w * view.w / VIDEO_WIDTH, box.h * view.h / VIDEO_HEIGHT};
+     if (state.indicator != NULL && fastforward_indicator_shown()
+-        && SDL_RenderCopy(state.renderer, state.indicator, NULL, &state.indicator_place) != 0)
++        && SDL_RenderCopy(state.renderer, state.indicator, NULL, &indicator) != 0)
+         return sdl_error_on("SDL_RenderCopy", "indicator");
+     if (state.overlay != NULL && overlay_shown() && repaint_overlay_hint() != 0)
+         return -1;
+     if (state.overlay != NULL && overlay_shown() && SDL_RenderCopy(state.renderer, state.overlay, NULL, NULL) != 0)
+         return sdl_error_on("SDL_RenderCopy", "overlay");
++    wishes_rotation_check(state.renderer, width, height, view);
+     SDL_RenderPresent(state.renderer); /* returns void */
+ #ifdef __APPLE__
+     extern void WishesPresentationProbe(const uint16_t *);
+--- /dev/null
++++ b/platform/wishes_fit.h
+@@ -0,0 +1,10 @@
++#ifndef WISHES_FIT_H
++#define WISHES_FIT_H
++/* Whole pixels, exact 240:160 ratio, at most one pixel of centering bias. */
++static inline SDL_Rect wishes_fit(int width, int height)
++{
++    int unit = width / 3 < height / 2 ? width / 3 : height / 2;
++    if (unit < 1) return (SDL_Rect){0,0,0,0};
++    return (SDL_Rect){(width - unit*3)/2, (height - unit*2)/2, unit*3, unit*2};
++}
++#endif
+--- /dev/null
++++ b/platform/wishes_shortcuts.h
+@@ -0,0 +1,7 @@
++#pragma once
++#include <SDL.h>
++#include <stdbool.h>
++enum WishesShortcut { WISHES_VOXEL=3, WISHES_CAMERA, WISHES_ENCOUNTERS };
++bool wishes_controller_event(const SDL_Event *e);
++void wishes_shortcut(enum WishesShortcut action);
++void wishes_banner(const char *label);
+--- a/src/battle_anim.c
++++ b/src/battle_anim.c
+@@ -661,7 +661,7 @@
+     s16 subpriority;
+ 
+     sBattleAnimScriptPtr++;
+-    template = (const struct SpriteTemplate *)(T2_READ_32(sBattleAnimScriptPtr));
++    template = (const struct SpriteTemplate *)(T2_READ_PTR(sBattleAnimScriptPtr));
+     sBattleAnimScriptPtr += 4;
+ 
+     argVar = sBattleAnimScriptPtr[0];
+@@ -731,7 +731,7 @@
+     u8 battlerArgIndex;
+ 
+     sBattleAnimScriptPtr++;
+-    template = (const struct SpriteTemplate *)(T2_READ_32(sBattleAnimScriptPtr));
++    template = (const struct SpriteTemplate *)(T2_READ_PTR(sBattleAnimScriptPtr));
+     sBattleAnimScriptPtr += 4;
+ 
+     argVar = sBattleAnimScriptPtr[0];
+@@ -755,7 +755,7 @@
+     u8 battlerArgIndex;
+ 
+     sBattleAnimScriptPtr++;
+-    template = (const struct SpriteTemplate *)(T2_READ_32(sBattleAnimScriptPtr));
++    template = (const struct SpriteTemplate *)(T2_READ_PTR(sBattleAnimScriptPtr));
+     sBattleAnimScriptPtr += 4;
+ 
+     argVar = sBattleAnimScriptPtr[0];
+@@ -780,7 +780,7 @@
+ 
+     sBattleAnimScriptPtr++;
+ 
+-    taskFunc = (TaskFunc)T2_READ_32(sBattleAnimScriptPtr);
++    taskFunc = (TaskFunc)T2_READ_PTR(sBattleAnimScriptPtr);
+     sBattleAnimScriptPtr += 4;
+ 
+     taskPriority = sBattleAnimScriptPtr[0];
+@@ -812,7 +812,7 @@
+ 
+     sBattleAnimScriptPtr++;
+ 
+-    taskFunc = (TaskFunc)T2_READ_32(sBattleAnimScriptPtr);
++    taskFunc = (TaskFunc)T2_READ_PTR(sBattleAnimScriptPtr);
+     sBattleAnimScriptPtr += 4;
+ 
+     taskPriority = sBattleAnimScriptPtr[0];
+@@ -2042,7 +2042,7 @@
+     s32 i;
+ 
+     sBattleAnimScriptPtr++;
+-    func = (TaskFunc)T2_READ_32(sBattleAnimScriptPtr);
++    func = (TaskFunc)T2_READ_PTR(sBattleAnimScriptPtr);
+     sBattleAnimScriptPtr += 4;
+     numArgs = sBattleAnimScriptPtr[0];
+     sBattleAnimScriptPtr++;
+--- a/src/battle_anim_mons.c
++++ b/src/battle_anim_mons.c
+@@ -335,8 +335,8 @@
+ 
+ void SetCallbackToStoredInData6(struct Sprite *sprite)
+ {
+-    u32 callback = (u16)sprite->data[6] | (sprite->data[7] << 16);
+-    sprite->callback = (void (*)(struct Sprite *))callback;
++    u32 callback = (u16)sprite->data[6] | ((u32)(u16)sprite->data[7] << 16);
++    sprite->callback = (void (*)(struct Sprite *))ios_ptr(callback);
+ }
+ 
+ // Sprite data for TranslateSpriteInCircle/Ellipse and related
+@@ -1901,7 +1901,7 @@
+ 
+ void *LoadPointerFromVars(s16 lo, s16 hi)
+ {
+-    return (void *)((u16)lo | ((u16)hi << 16));
++    return (void *)ios_ptr((u16)lo | ((u32)(u16)hi << 16));
+ }
+ 
+ void PrepareEruptAnimTaskData(struct Task *task, u8 spriteId, s16 xScaleStart, s16 yScaleStart, s16 xScaleEnd, s16 yScaleEnd, u16 duration)
+--- a/src/battle_anim_normal.c
++++ b/src/battle_anim_normal.c
+@@ -950,7 +950,7 @@
+         break;
+     }
+ 
+-    sprite->sOriginalValue = *(u16 *)(sprite->sShakePtrLo | (sprite->sShakePtrHi << 16));
++    sprite->sOriginalValue = *(u16 *)ios_ptr((u16)sprite->sShakePtrLo | ((u32)(u16)sprite->sShakePtrHi << 16));
+     sprite->sType = cmd->type;
+     if (sprite->sType == SHAKE_MON_X || sprite->sType == SHAKE_MON_Y)
+         AnimShakeMonOrBattlePlatforms_UpdateCoordOffsetEnabled();
+@@ -970,13 +970,13 @@
+         else
+         {
+             sprite->sShakeTimer = sprite->sShakeDuration;
+-            *(u16 *)(sprite->sShakePtrLo | (sprite->sShakePtrHi << 16)) += sprite->sShakeVelocity;
++            *(u16 *)ios_ptr((u16)sprite->sShakePtrLo | ((u32)(u16)sprite->sShakePtrHi << 16)) += sprite->sShakeVelocity;
+             sprite->sShakeVelocity = -sprite->sShakeVelocity;
+         }
+     }
+     else
+     {
+-        *(u16 *)(sprite->sShakePtrLo | (sprite->sShakePtrHi << 16)) = sprite->sOriginalValue;
++        *(u16 *)ios_ptr((u16)sprite->sShakePtrLo | ((u32)(u16)sprite->sShakePtrHi << 16)) = sprite->sOriginalValue;
+         if (sprite->sType == SHAKE_MON_X || sprite->sType == SHAKE_MON_Y)
+         {
+             for (enum BattlerId i = 0; i < gBattlersCount; i++)
+--- a/src/battle_controllers.c
++++ b/src/battle_controllers.c
+@@ -2846,8 +2846,10 @@
+ #define tBattlerId          data[0]
+ #define tStartTimer         data[1]
+ #define tFramesToWait       data[2]
+-#define tControllerFunc_1   3 // Stored as two halfwords
+-#define tControllerFunc_2   4
++// Each send-out task owns slots 3..6. Preserve the complete function
++// pointer, including the upper half of an ASLR address on arm64.
++#define tControllerFunc_1 3
++_Static_assert(sizeof(gBattlerControllerFuncs[0]) <= (NUM_TASK_DATA-3)*sizeof(s16), "callback fits task");
+ 
+ // Sprite data for SpriteCB_FreePlayerSpriteLoadMonSprite
+ #define sBattlerId data[5]
+@@ -2886,7 +2888,7 @@
+     taskId = CreateTask(Task_StartSendOutAnim, 5);
+     gTasks[taskId].tBattlerId = battler;
+     gTasks[taskId].tFramesToWait = framesToWait;
+-    SetWordTaskArg(taskId, tControllerFunc_1, (uint32_t)(controllerCallback));
++    memcpy(&gTasks[taskId].data[tControllerFunc_1], &controllerCallback, sizeof(controllerCallback));
+ 
+     if (gBattleSpritesDataPtr->healthBoxesData[battler].partyStatusSummaryShown)
+         gTasks[gBattlerStatusSummaryTaskId[battler]].func = Task_HidePartyStatusSummary;
+@@ -2943,7 +2945,7 @@
+             gBattleResources->bufferA[battler][1] = gBattlerPartyIndexes[battler];
+             StartSendOutAnim(battler, FALSE, FALSE, ShouldDoSlideInAnim(battler));
+         }
+-        gBattlerControllerFuncs[battler] = (void*)(GetWordTaskArg(taskId, tControllerFunc_1));
++        memcpy(&gBattlerControllerFuncs[battler], &gTasks[taskId].data[tControllerFunc_1], sizeof(gBattlerControllerFuncs[battler]));
+         DestroyTask(taskId);
+     }
+ }
+@@ -2952,7 +2954,6 @@
+ #undef tStartTimer
+ #undef tFramesToWait
+ #undef tControllerFunc_1
+-#undef tControllerFunc_2
+ 
+ static void SpriteCB_FreePlayerSpriteLoadMonSprite(struct Sprite *sprite)
+ {
+--- a/src/battle_interface.c
++++ b/src/battle_interface.c
+@@ -2611,6 +2611,7 @@
+     winTemplate.height = 2;
+ 
+     *windowId = AddWindow(&winTemplate);
++    if (*windowId >= WINDOWS_MAX) return NULL;
+     FillWindowPixelBuffer(*windowId, PIXEL_FILL(bgColor));
+ 
+     fontId = GetFontIdToFit(str, FONT_SMALL, 0, ABILITY_POP_UP_STR_WIDTH);
+@@ -2648,6 +2649,7 @@
+ {
+     u32 windowId, fontId;
+     u8 *windowTileData = AddTextPrinterAndCreateWindowOnAbilityPopUp(str, x, y, bgColor, fgColor, shadowColor, &windowId);
++    if (!windowTileData) return;
+     u32 size1 = ABILITY_POP_UP_OPPONENT_LEFT_WIN_W, size2 = ABILITY_POP_UP_OPPONENT_RIGHT_WIN_W;
+ 
+     spriteTileData1 += TILE_OFFSET_4BPP(1);
+@@ -2783,8 +2785,11 @@
+     gSprites[spriteIds[0]].sBattlerId = battler;
+     gSprites[spriteIds[1]].sBattlerId = battler;
+ 
++    extern void wishes_trace(const char *, ...);
++    wishes_trace("ability begin battler=%u ability=%u", battler, ability);
+     PrintBattlerOnAbilityPopUp(battler, spriteIds[0], spriteIds[1]);
+     PrintAbilityOnAbilityPopUp(ability, spriteIds[0], spriteIds[1]);
++    wishes_trace("ability drawn battler=%u ability=%u", battler, ability);
+ }
+ 
+ void UpdateAbilityPopup(enum BattlerId battler)
+--- a/src/battle_setup.c
++++ b/src/battle_setup.c
+@@ -1131,6 +1131,7 @@
+     sTrainerBattleEndScript = NULL;
+ }
+ 
++_Static_assert(sizeof(TrainerBattleParameter)==72, "ARM64 trainer script record");
+ void TrainerBattleLoadArgs(const u8 *data)
+ {
+     InitTrainerBattleParameter();
+--- a/src/easy_chat.c
++++ b/src/easy_chat.c
+@@ -1344,7 +1344,7 @@
+         break;
+     case MAINSTATE_EXIT:
+         if (!gPaletteFade.active)
+-            ExitEasyChatScreen((MainCallback)GetWordTaskArg(taskId, TASKIDX_EXIT_CALLBACK));
++            ExitEasyChatScreen((MainCallback)ios_ptr(GetWordTaskArg(taskId, TASKIDX_EXIT_CALLBACK)));
+         break;
+     case MAINSTATE_WAIT_FADE_IN:
+         if (!gPaletteFade.active)
+@@ -1372,21 +1372,21 @@
+         if (!InitEasyChatScreenWordData())
+         {
+             // Alloc failed, exit
+-            ExitEasyChatScreen((MainCallback)GetWordTaskArg(taskId, TASKIDX_EXIT_CALLBACK));
++            ExitEasyChatScreen((MainCallback)ios_ptr(GetWordTaskArg(taskId, TASKIDX_EXIT_CALLBACK)));
+         }
+         break;
+     case 2:
+-        if (!InitEasyChatScreenStruct(tType, (u16 *)GetWordTaskArg(taskId, TASKIDX_WORDS), tPersonType))
++        if (!InitEasyChatScreenStruct(tType, (u16 *)ios_ptr(GetWordTaskArg(taskId, TASKIDX_WORDS)), tPersonType))
+         {
+             // Alloc failed, exit
+-            ExitEasyChatScreen((MainCallback)GetWordTaskArg(taskId, TASKIDX_EXIT_CALLBACK));
++            ExitEasyChatScreen((MainCallback)ios_ptr(GetWordTaskArg(taskId, TASKIDX_EXIT_CALLBACK)));
+         }
+         break;
+     case 3:
+         if (!InitEasyChatScreenControl())
+         {
+             // Alloc failed, exit
+-            ExitEasyChatScreen((MainCallback)GetWordTaskArg(taskId, TASKIDX_EXIT_CALLBACK));
++            ExitEasyChatScreen((MainCallback)ios_ptr(GetWordTaskArg(taskId, TASKIDX_EXIT_CALLBACK)));
+         }
+         break;
+     case 4:
+--- a/src/field_effect.c
++++ b/src/field_effect.c
+@@ -852,7 +852,7 @@
+ 
+ void FieldEffectScript_LoadTiles(u8 **script)
+ {
+-    struct SpriteSheet *sheet = (struct SpriteSheet *)FieldEffectScript_ReadWord(script);
++    struct SpriteSheet *sheet = (struct SpriteSheet *)ios_ptr(FieldEffectScript_ReadWord(script));
+     if (GetSpriteTileStartByTag(sheet->tag) == 0xFFFF)
+         LoadSpriteSheet(sheet);
+     (*script) += 4;
+@@ -868,7 +868,7 @@
+ 
+ void FieldEffectScript_LoadFadedPalette(u8 **script)
+ {
+-    struct SpritePalette *palette = (struct SpritePalette *)FieldEffectScript_ReadWord(script);
++    struct SpritePalette *palette = (struct SpritePalette *)ios_ptr(FieldEffectScript_ReadWord(script));
+     u32 paletteSlot = LoadSpritePalette(palette);
+     (*script) += 4;
+     SetPaletteColorMapType(paletteSlot + 16, T1_READ_8(*script));
+@@ -878,14 +878,14 @@
+ 
+ void FieldEffectScript_LoadPalette(u8 **script)
+ {
+-    struct SpritePalette *palette = (struct SpritePalette *)FieldEffectScript_ReadWord(script);
++    struct SpritePalette *palette = (struct SpritePalette *)ios_ptr(FieldEffectScript_ReadWord(script));
+     LoadSpritePalette(palette);
+     (*script) += 4;
+ }
+ 
+ void FieldEffectScript_CallNative(u8 **script, u32 *val)
+ {
+-    u32 (*func)(void) = (u32 (*)(void))FieldEffectScript_ReadWord(script);
++    u32 (*func)(void) = (u32 (*)(void))ios_ptr(FieldEffectScript_ReadWord(script));
+     *val = func();
+     (*script) += 4;
+ }
+--- a/src/intro_frlg.c
++++ b/src/intro_frlg.c
+@@ -1093,7 +1093,7 @@
+ 
+ static void Task_CallIntroCallback(u8 taskId)
+ {
+-    struct IntroSequenceData * ptr = (void *)GetWordTaskArg(taskId, 0);
++    struct IntroSequenceData * ptr = (void *)ios_ptr(GetWordTaskArg(taskId, 0));
+ 
+     // End intro early if player presses A/Start/Select
+     if (JOY_NEW(A_BUTTON | START_BUTTON | SELECT_BUTTON) && ptr->callback != IntroCB_ExitToTitleScreen)
+@@ -2147,7 +2147,7 @@
+     case 2:
+         // Gengar pauses at end of backward arc
+         if (++tTimer == 14)
+-            ((struct IntroSequenceData *)GetWordTaskArg(taskId, IDX_INTRO_DATA))->gengarAttackLanded = TRUE;
++            ((struct IntroSequenceData *)ios_ptr(GetWordTaskArg(taskId, IDX_INTRO_DATA)))->gengarAttackLanded = TRUE;
+         if (tTimer > 15)
+         {
+             tTimer = 0;
+--- a/src/m4a.c
++++ b/src/m4a.c
+@@ -1595,7 +1595,7 @@
+     READ_XCMD_BYTE(wav, 2)
+     READ_XCMD_BYTE(wav, 3)
+ 
+-    track->tone.wav = (struct WaveData *)wav;
++    track->tone.wav = (struct WaveData *)ios_ptr(wav);
+     track->cmdPtr += 4;
+ }
+ 
+--- a/src/main.c
++++ b/src/main.c
+@@ -241,6 +241,8 @@
+         extern void agbmain_trace(int);
+         agbmain_trace(81);
+ #endif
++        extern void WishesSafePoint(void);
++        WishesSafePoint();
+         ReadKeys();
+ #if defined(__APPLE__)
+         agbmain_trace(82);
+--- a/src/menu.c
++++ b/src/menu.c
+@@ -1581,7 +1581,7 @@
+ {
+     if (!CheckForSpaceForDma3Request(gTasks[taskId].data[0]))
+     {
+-        Free((void *)GetWordTaskArg(taskId, 1));
++        Free((void *)ios_ptr(GetWordTaskArg(taskId, 1)));
+         DestroyTask(taskId);
+     }
+ }
+--- a/src/naming_screen.c
++++ b/src/naming_screen.c
+@@ -729,6 +729,7 @@
+             SetMainCallback2(sNamingScreen->returnCallback);
+         DestroyTask(FindTaskIdByFunc(Task_NamingScreen));
+         FreeAllWindowBuffers();
++        ResetVHBlank();
+         FREE_AND_SET_NULL(sNamingScreen);
+     }
+     return FALSE;
+--- a/src/party_menu.c
++++ b/src/party_menu.c
+@@ -4880,7 +4880,7 @@
+             ClearStdWindowAndFrameToTransparent(6, 0);
+             ClearWindowTilemap(6);
+             DisplayPartyMenuStdMessage(5);
+-            gTasks[taskId].func = (void *)GetWordTaskArg(taskId, tOldFunc);
++            gTasks[taskId].func = (void *)ios_ptr(GetWordTaskArg(taskId, tOldFunc));
+             return;
+         }
+         break;
+@@ -4965,7 +4965,7 @@
+             ClearStdWindowAndFrameToTransparent(6, 0);
+             ClearWindowTilemap(6);
+             DisplayPartyMenuStdMessage(5);
+-            gTasks[taskId].func = (void *)GetWordTaskArg(taskId, tOldFunc);
++            gTasks[taskId].func = (void *)ios_ptr(GetWordTaskArg(taskId, tOldFunc));
+             return;
+         }
+         break;
+@@ -5080,7 +5080,7 @@
+             ClearStdWindowAndFrameToTransparent(6, 0);
+             ClearWindowTilemap(6);
+             DisplayPartyMenuStdMessage(5);
+-            gTasks[taskId].func = (void *)GetWordTaskArg(taskId, tOldFunc);
++            gTasks[taskId].func = (void *)ios_ptr(GetWordTaskArg(taskId, tOldFunc));
+             return;
+         }
+         break;
+@@ -5180,7 +5180,7 @@
+             ClearStdWindowAndFrameToTransparent(6, 0);
+             ClearWindowTilemap(6);
+             DisplayPartyMenuStdMessage(5);
+-            gTasks[taskId].func = (void *)GetWordTaskArg(taskId, tOldFunc);
++            gTasks[taskId].func = (void *)ios_ptr(GetWordTaskArg(taskId, tOldFunc));
+             return;
+         }
+         break;
+@@ -6608,7 +6608,7 @@
+         }
+         break;
+     case 7:
+-        gTasks[taskId].func = (void *)GetWordTaskArg(taskId, tNextFunc);
++        gTasks[taskId].func = (void *)ios_ptr(GetWordTaskArg(taskId, tNextFunc));
+         break;
+     }
+ }
+@@ -6804,7 +6804,7 @@
+         }
+         break;
+     case 5:
+-        gTasks[taskId].func = (void *)GetWordTaskArg(taskId, tNextFunc);
++        gTasks[taskId].func = (void *)ios_ptr(GetWordTaskArg(taskId, tNextFunc));
+         break;
+     }
+ }
+--- a/src/pokeball.c
++++ b/src/pokeball.c
+@@ -730,8 +730,8 @@
+ #define tCryTaskWantedCry       data[2]
+ #define tCryTaskBattler         data[3]
+ #define tCryTaskMonSpriteId     data[4]
+-#define tCryTaskMonPtr1         data[5]
+-#define tCryTaskMonPtr2         data[6]
++#define tCryTaskMonPtr          data[5] // ARM64 pointer in slots 5..8
++
+ #define tCryTaskFrames          data[10]
+ #define tCryTaskState           data[15]
+ 
+@@ -742,7 +742,8 @@
+     u16 species = gTasks[taskId].tCryTaskSpecies;
+     enum BattlerId battler = gTasks[taskId].tCryTaskBattler;
+     u8 monSpriteId = gTasks[taskId].tCryTaskMonSpriteId;
+-    struct Pokemon *mon = (void *)(u32)((gTasks[taskId].tCryTaskMonPtr1 << 16) | (u16)(gTasks[taskId].tCryTaskMonPtr2));
++    struct Pokemon *mon;
++    memcpy(&mon, &gTasks[taskId].tCryTaskMonPtr, sizeof(mon));
+ 
+     switch (gTasks[taskId].tCryTaskState)
+     {
+@@ -879,8 +880,8 @@
+         gTasks[taskId].tCryTaskWantedCry = wantedCryCase;
+         gTasks[taskId].tCryTaskBattler = battler;
+         gTasks[taskId].tCryTaskMonSpriteId = gBattlerSpriteIds[sprite->sBattler];
+-        gTasks[taskId].tCryTaskMonPtr1 = (u32)(mon) >> 16;
+-        gTasks[taskId].tCryTaskMonPtr2 = (u32)(mon);
++        memcpy(&gTasks[taskId].tCryTaskMonPtr, &mon, sizeof(mon));
++
+         gTasks[taskId].tCryTaskState = 0;
+     }
+ 
+@@ -900,8 +901,7 @@
+ #undef tCryTaskWantedCry
+ #undef tCryTaskBattler
+ #undef tCryTaskMonSpriteId
+-#undef tCryTaskMonPtr1
+-#undef tCryTaskMonPtr2
++#undef tCryTaskMonPtr
+ #undef tCryTaskFrames
+ #undef tCryTaskState
+ 
+--- a/src/pokemon_animation.c
++++ b/src/pokemon_animation.c
+@@ -490,9 +490,9 @@
+ // By dumb luck, this is not an issue in vanilla. However,
+ // changing the link order revealed this bug.
+ #if MODERN || defined(BUGFIX)
+-#define ANIM_SPRITE(taskId)   ((struct Sprite *)((gTasks[taskId].tPtrHi << 16) | ((u16)gTasks[taskId].tPtrLo)))
++#define ANIM_SPRITE(taskId) ((struct Sprite *)ios_ptr(((u32)(u16)gTasks[taskId].tPtrHi << 16) | (u16)gTasks[taskId].tPtrLo))
+ #else
+-#define ANIM_SPRITE(taskId)   ((struct Sprite *)((gTasks[taskId].tPtrHi << 16) | (gTasks[taskId].tPtrLo)))
++#define ANIM_SPRITE(taskId) ((struct Sprite *)ios_ptr(((u32)(u16)gTasks[taskId].tPtrHi << 16) | (u16)gTasks[taskId].tPtrLo))
+ #endif //MODERN || BUGFIX
+ 
+ static void Task_HandleMonAnimation(u8 taskId)
+--- a/src/pokemon_jump.c
++++ b/src/pokemon_jump.c
+@@ -1518,7 +1518,7 @@
+ {
+     int i;
+     s16 *data = gTasks[taskId].data;
+-    struct PokemonJump *jump = (struct PokemonJump *)GetWordTaskArg(taskId, DATAIDX_GAME_STRUCT);
++    struct PokemonJump *jump = (struct PokemonJump *)ios_ptr(GetWordTaskArg(taskId, DATAIDX_GAME_STRUCT));
+ 
+     switch (tState)
+     {
+--- a/src/pokemon_storage_system.c
++++ b/src/pokemon_storage_system.c
+@@ -1902,7 +1902,7 @@
+     u8 windowId;
+     u8 *boxName = GetBoxNamePtr(sChooseBoxMenu->curBox);
+     u8 numInBox = CountMonsInBox(sChooseBoxMenu->curBox);
+-    u32 winTileData;
++    uintptr_t winTileData;
+     s32 center;
+ 
+     memset(&template, 0, sizeof(template));
+--- a/src/pokemon_summary_screen.c
++++ b/src/pokemon_summary_screen.c
+@@ -1310,7 +1310,9 @@
+ 
+ static void CB2_InitSummaryScreen(void)
+ {
+-    while (MenuHelpers_ShouldWaitForLinkRecv() != TRUE && LoadGraphics() != TRUE && MenuHelpers_IsLinkActive() != TRUE);
++    // Let VBlank drain the tile copy queue before the next setup step.
++    if (!MenuHelpers_ShouldWaitForLinkRecv())
++        LoadGraphics();
+ }
+ 
+ static bool8 LoadGraphics(void)
+--- a/src/pokenav.c
++++ b/src/pokenav.c
+@@ -242,7 +242,7 @@
+     {
+         if (gTasks[i].isActive
+             && (gTasks[i].func == Task_RunLoopedTask || gTasks[i].func == Task_RunLoopedTask_LinkMode)
+-            && (LoopedTask)GetWordTaskArg(i, 1) == func)
++            && (LoopedTask)ios_ptr(GetWordTaskArg(i, 1)) == func)
+             return TRUE;
+     }
+     return FALSE;
+@@ -250,7 +250,7 @@
+ 
+ static void Task_RunLoopedTask(u8 taskId)
+ {
+-    LoopedTask loopedTask = (LoopedTask)GetWordTaskArg(taskId, 1);
++    LoopedTask loopedTask = (LoopedTask)ios_ptr(GetWordTaskArg(taskId, 1));
+     s16 *state = &gTasks[taskId].data[0];
+     bool32 exitLoop = FALSE;
+ 
+@@ -290,7 +290,7 @@
+     if (Overworld_IsRecvQueueAtMax())
+         return;
+ 
+-    task = (LoopedTask)GetWordTaskArg(taskId, 1);
++    task = (LoopedTask)ios_ptr(GetWordTaskArg(taskId, 1));
+     state = &gTasks[taskId].data[0];
+     action = task(*state);
+     switch (action)
+--- a/src/pokenav_menu_handler_gfx.c
++++ b/src/pokenav_menu_handler_gfx.c
+@@ -1288,8 +1288,8 @@
+ {
+     u16 sp8[2];
+     s16 *data = gTasks[taskId].data;
+-    const u16 *pal1 = (const u16 *)GetWordTaskArg(taskId, 1);
+-    const u16 *pal2 = (const u16 *)GetWordTaskArg(taskId, 3);
++    const u16 *pal1 = (const u16 *)ios_ptr(GetWordTaskArg(taskId, 1));
++    const u16 *pal2 = (const u16 *)ios_ptr(GetWordTaskArg(taskId, 3));
+ 
+     PokenavCopyPalette(pal1, pal2, 2, 12, ++data[0], sp8);
+     LoadPalette(sp8, BG_PLTT_ID(3) + 1, PLTT_SIZEOF(2));
+--- a/src/quests.c
++++ b/src/quests.c
+@@ -627,13 +627,11 @@
+ 
+ static void RunSetup(void)
+ {
+-	while (1)
+-	{
+-		if (SetupGraphics() == TRUE)
+-		{
+-			break;
+-		}
+-	}
++    extern void wishes_trace(const char *, ...);
++    wishes_trace("quest setup step=%u", gMain.state);
++    // DMA is serviced at VBlank on the native port. Never spin while waiting
++    // for the graphics queued by the previous setup step.
++    SetupGraphics();
+ }
+ 
+ static bool8 SetupGraphics(void)
+--- a/src/save.c
++++ b/src/save.c
+@@ -1095,3 +1095,54 @@
+     u32 size = SaveBlock3Size(sectorId);
+     memcpy(sector->saveBlock3Chunk, (u8 *)&gSaveblock3 + (sectorId * SAVE_BLOCK_3_CHUNK_SIZE), size);
+ }
++
++// Assemble a separate cartridge. Never program flash or advance the manual counter.
++#include "main.h"
++#include "palette.h"
++#include "script.h"
++#include "event_object_lock.h"
++#include "field_screen_effect.h"
++extern bool32 wishes_capture_due(void);
++extern void wishes_publish(const void *, int, int, int, int);
++extern u8 *flash_image(void);
++void WishesSafePoint(void)
++{
++    static unsigned stable;
++    static struct SaveSector image[32];
++    static struct SaveBlock1 scratch;
++    _Static_assert(sizeof(image)==131072,"cartridge size");
++    if (gMain.callback2 != CB2_Overworld || gMain.inBattle || gPaletteFade.active ||
++        !gSaveBlock1Ptr || !gSaveBlock2Ptr || !gPokemonStoragePtr ||
++        ArePlayerFieldControlsLocked() || ScriptContext_IsEnabled() ||
++        gPlayerAvatar.preventStep || (gPlayerAvatar.flags & PLAYER_AVATAR_FLAG_FORCED_MOVE) ||
++        gMain.callback1 != CB1_Overworld) {
++        stable=0;
++        return;
++    }
++    if (stable<15) { stable++; return; }
++    if (!IsPlayerStandingStill() || !wishes_capture_due()) return;
++    struct SaveBlock1 *live = gSaveBlock1Ptr;
++    scratch = *live;
++    gSaveBlock1Ptr = &scratch;
++    SaveMapView();
++    CopyPartyAndObjectsToSave();
++    UpdateSaveAddresses();
++    // Keep special sectors, discard both previous slots so the loader can
++    // never select a newer manual save over this rollback point.
++    memset(image,0xff,sizeof(image));
++    memcpy(&image[28],flash_image()+28*SECTOR_SIZE,4*SECTOR_SIZE);
++    for (int i=0; i<NUM_SECTORS_PER_SLOT; i++) {
++        struct SaveSector *s = &image[i];
++        struct SaveSectorLocation loc = gRamSaveSectorLocations[i];
++        memset(s,0,sizeof(*s));
++        memcpy(s->data,loc.data,loc.size);
++        CopyFromSaveBlock3(i,s);
++        s->id=i;
++        s->signature=SECTOR_SIGNATURE;
++        s->counter=2;
++        s->checksum=CalculateChecksum(s->data,loc.size);
++    }
++    gSaveBlock1Ptr = live;
++    UpdateSaveAddresses();
++    wishes_publish(image,live->location.mapGroup,live->location.mapNum,live->pos.x,live->pos.y);
++}
+--- a/src/save_failed_screen.c
++++ b/src/save_failed_screen.c
+@@ -216,9 +216,9 @@
+         LoadBgTiles(0, gTextWindowFrame1_Gfx, 0x120, 0x214);
+         InitWindows(sDummyWindowTemplate);
+         sWindowIds[TEXT_WIN_ID] = AddWindowWithoutTileMap(sWindowTemplate_Text);
+-        SetWindowAttribute(sWindowIds[TEXT_WIN_ID], 7, (u32)&sSaveFailedBuffers->window1TileData);
++        SetWindowAttribute(sWindowIds[TEXT_WIN_ID], WINDOW_TILE_DATA, (uintptr_t)&sSaveFailedBuffers->window1TileData);
+         sWindowIds[CLOCK_WIN_ID] = AddWindowWithoutTileMap(sWindowTemplate_Clock);
+-        SetWindowAttribute(sWindowIds[CLOCK_WIN_ID], 7, (u32)&sSaveFailedBuffers->window2TileData);
++        SetWindowAttribute(sWindowIds[CLOCK_WIN_ID], WINDOW_TILE_DATA, (uintptr_t)&sSaveFailedBuffers->window2TileData);
+         DeactivateAllTextPrinters();
+         ResetSpriteData();
+         ResetTasks();
+--- a/src/scrcmd.c
++++ b/src/scrcmd.c
+@@ -1705,7 +1705,7 @@
+     Script_RequestEffects(SCREFF_V1 | SCREFF_HARDWARE);
+ 
+     if (msg == NULL)
+-        msg = (const u8 *)ctx->data[0];
++        msg = (const u8 *)ios_ptr(ctx->data[0]);
+     ShowFieldMessage(msg);
+     return FALSE;
+ }
+@@ -1717,7 +1717,7 @@
+     Script_RequestEffects(SCREFF_V1 | SCREFF_HARDWARE);
+ 
+     if (msg == NULL)
+-        msg = (const u8 *)ctx->data[0];
++        msg = (const u8 *)ios_ptr(ctx->data[0]);
+     ShowPokenavFieldMessage(msg);
+     return FALSE;
+ }
+@@ -1729,7 +1729,7 @@
+     Script_RequestEffects(SCREFF_V1 | SCREFF_HARDWARE);
+ 
+     if (msg == NULL)
+-        msg = (const u8 *)ctx->data[0];
++        msg = (const u8 *)ios_ptr(ctx->data[0]);
+     gTextFlags.autoScroll = TRUE;
+     gTextFlags.forceMidTextSpeed = TRUE;
+     ShowFieldAutoScrollMessage(msg);
+@@ -1744,7 +1744,7 @@
+     Script_RequestEffects(SCREFF_V1 | SCREFF_HARDWARE);
+ 
+     if (msg == NULL)
+-        msg = (const u8 *)ctx->data[0];
++        msg = (const u8 *)ios_ptr(ctx->data[0]);
+     LoadMessageBoxAndBorderGfx();
+     DrawDialogueFrame(0, TRUE);
+     AddTextPrinterParameterized(0, FONT_NORMAL, msg, 0, 1, 0, NULL);
+@@ -3366,7 +3366,7 @@
+     Script_RequestEffects(SCREFF_V1);
+ 
+     if (msg == NULL)
+-        msg = (u8 *)ctx->data[0];
++        msg = (u8 *)ios_ptr(ctx->data[0]);
+ 
+     gSpecialVar_0x8004 = GetStringWidth(FONT_BRAILLE, msg, -1);
+     return FALSE;
+--- a/src/script.c
++++ b/src/script.c
+@@ -208,22 +208,22 @@
+     return value;
+ }
+ 
+-u32 ScriptReadWord(struct ScriptContext *ctx)
++unsigned long ScriptReadWord(struct ScriptContext *ctx)
+ {
+     u32 value0 = *(ctx->scriptPtr++);
+     u32 value1 = *(ctx->scriptPtr++);
+     u32 value2 = *(ctx->scriptPtr++);
+     u32 value3 = *(ctx->scriptPtr++);
+-    return (((((value3 << 8) + value2) << 8) + value1) << 8) + value0;
+-}
+-
+-u32 ScriptPeekWord(struct ScriptContext *ctx)
++    return ios_ptr((((((value3 << 8) + value2) << 8) + value1) << 8) + value0);
++}
++
++unsigned long ScriptPeekWord(struct ScriptContext *ctx)
+ {
+     u32 value0 = *(ctx->scriptPtr);
+     u32 value1 = *(ctx->scriptPtr + 1);
+     u32 value2 = *(ctx->scriptPtr + 2);
+     u32 value3 = *(ctx->scriptPtr + 3);
+-    return (((((value3 << 8) + value2) << 8) + value1) << 8) + value0;
++    return ios_ptr((((((value3 << 8) + value2) << 8) + value1) << 8) + value0);
+ }
+ 
+ void LockPlayerFieldControls(void)
+--- a/src/task.c
++++ b/src/task.c
+@@ -149,7 +149,7 @@
+ {
+     u8 followupFuncIndex = NUM_TASK_DATA - 2; // Should be const.
+ 
+-    gTasks[taskId].func = (TaskFunc)((u16)(gTasks[taskId].data[followupFuncIndex]) | (gTasks[taskId].data[followupFuncIndex + 1] << 16));
++    gTasks[taskId].func = (TaskFunc)ios_ptr((u16)(gTasks[taskId].data[followupFuncIndex]) | (gTasks[taskId].data[followupFuncIndex + 1] << 16));
+ }
+ 
+ bool8 FuncIsActiveTask(TaskFunc func)
+--- a/src/trainer_card.c
++++ b/src/trainer_card.c
+@@ -360,6 +360,11 @@
+ 
+ static void CloseTrainerCard(u8 taskId)
+ {
++    extern void wishes_trace(const char *, ...);
++    wishes_trace("trainer card closing");
++    // Native VBlank can run immediately after this task, before the next CB2.
++    SetVBlankCallback(NULL);
++    SetHBlankCallback(NULL);
+     SetMainCallback2(sData->callback2);
+     FreeAllWindowBuffers();
+     FREE_AND_SET_NULL(sData);
+--- a/src/visible.h
++++ b/src/visible.h
+@@ -9,7 +9,7 @@
+ #include <stdio.h>
+ extern char *getenv(const char *);
+ 
+-enum { WILD_SLOTS = 6, STRIDE = 16 };
++enum { WILD_SLOTS = 1, SEARCH_STEPS = 32, STRIDE = 16 };
+ struct FieldWild
+ {
+     struct Pokemon mon;
+@@ -23,7 +23,11 @@
+ 
+ static struct FieldWild pack[WILD_SLOTS];
+ static bool8 classic, configured, replacing, tracing;
+-static u32 tick, nextSpawn, notice;
++static u32 tick, notice;
++// Keep the search separate from the sprites. Fades, party changes, battles
++// and switching modes may clear the sprite without starting a new visit.
++static u8 searchSteps;
++static bool8 searchedHere;
+ static rng_value_t motion;
+ static const struct WildPokemonInfo *land;
+ static u32 leader;
+@@ -35,7 +39,6 @@
+     for (int i=0; i<WILD_SLOTS; i++) pack[i].active = FALSE;
+     land = NULL;
+     replacing = FALSE;
+-    nextSpawn = 0;
+ }
+ 
+ static void ConfigureGrass(void)
+@@ -141,13 +144,32 @@
+          IsMonShiny(mon),GetMonData(mon,MON_DATA_PERSONALITY),hash,randomized);
+ }
+ 
++extern int wishes_live_wild;
++extern u32 wishes_wild_seed(void);
++extern void wishes_trace(const char *, ...);
++
++// The native engine is single threaded here. Only the synchronous generation
++// uses the temporary stream. Restore it even when Repel blocks a candidate.
++static bool8 GenerateVisibleMon(bool8 partner)
++{
++    rng_value_t saved = gRngValue;
++    if (wishes_live_wild)
++        gRngValue = LocalRandomSeed(wishes_wild_seed());
++    bool8 ok = partner
++        ? TryDoDoubleWildBattle() && TryGenerateWildMon(land,WILD_AREA_LAND,WILD_CHECK_KEEN_EYE)
++        : TryGenerateWildMon(land,WILD_AREA_LAND,WILD_CHECK_REPEL|WILD_CHECK_KEEN_EYE);
++    if (wishes_live_wild)
++        gRngValue = saved;
++    return ok;
++}
++
+ static bool8 RollActor(struct FieldWild *a)
+ {
+     // The engine generator owns gEnemyParty. Keep pending scripted opponents intact.
+     struct Pokemon held[PARTY_SIZE];
+     memcpy(held,gEnemyParty,sizeof(held));
+     u8 count=gEnemyPartyCount;
+-    bool8 ok = TryGenerateWildMon(land,WILD_AREA_LAND,WILD_CHECK_REPEL|WILD_CHECK_KEEN_EYE);
++    bool8 ok = GenerateVisibleMon(FALSE);
+     if (ok) a->mon=gEnemyParty[0];
+     memcpy(gEnemyParty,held,sizeof(held));
+     gEnemyPartyCount=count;
+@@ -166,13 +188,20 @@
+             if (room && LocalRandom(&motion)%++candidates==0) { x=i; y=j; }
+         }
+     struct FieldWild *a=&pack[id];
+-    if (!candidates || !RollActor(a)) return;
++    if (!candidates) return;
++    // A blocked encounter (Repel, ability or missing art) still costs a roll.
++    // Empty terrain does not. Never spend another roll standing still.
++    searchSteps = SEARCH_STEPS;
++    WLOG("wild search t=%u tile=%d,%d\n",tick,px-MAP_OFFSET,py-MAP_OFFSET);
++    if (!RollActor(a)) return;
+     a->active=TRUE;
+     a->x=x; a->y=y; a->dx=a->dy=a->travel=0;
+     a->delay=20+LocalRandom(&motion)%64;
+     a->behavior=LocalRandom(&motion)%3;
+     a->facing=0;
+     WildIdentity("spawn",id,&a->mon);
++    wishes_trace("wild spawn t=%u species=%u level=%u", tick,
++                 GetMonData(&a->mon,MON_DATA_SPECIES), GetMonData(&a->mon,MON_DATA_LEVEL));
+     WLOG("wild at id=%d tile=%d,%d style=%d size=%d frames=%d\n",id,x-MAP_OFFSET,y-MAP_OFFSET,a->behavior,a->width,a->frames);
+ }
+ 
+@@ -208,11 +237,14 @@
+ static bool8 WildContact(int id)
+ {
+     struct Pokemon first=pack[id].mon;
+-    bool8 pair=TryDoDoubleWildBattle() && TryGenerateWildMon(land,WILD_AREA_LAND,WILD_CHECK_KEEN_EYE);
++    bool8 pair=GenerateVisibleMon(TRUE);
+     if (pair) gEnemyParty[1]=gEnemyParty[0];
+     else ZeroEnemyPartyMons();
+     gEnemyParty[0]=first;
+     WildIdentity("battle",id,&gEnemyParty[0]);
++    wishes_trace("wild contact t=%u species=%u,%u levels=%u,%u", tick,
++                 GetMonData(&first,MON_DATA_SPECIES), pair ? GetMonData(&gEnemyParty[1],MON_DATA_SPECIES) : 0,
++                 GetMonData(&first,MON_DATA_LEVEL), pair ? GetMonData(&gEnemyParty[1],MON_DATA_LEVEL) : 0);
+     WishesWildReset();
+     RestartWildEncounterImmunitySteps();
+     if (pair) BattleSetup_StartDoubleWildBattle();
+@@ -223,7 +255,13 @@
+ bool8 WishesWildStep(s16 px, s16 py, bool8 stepped)
+ {
+     ConfigureGrass();
+-    if (classic || gMapHeader.mapLayoutId!=LAYOUT_MELTING_MILE || sWildEncountersDisabled
++    if (gMapHeader.mapLayoutId != LAYOUT_MELTING_MILE) {
++        if (land) WishesWildReset();
++        searchSteps = 0;
++        searchedHere = FALSE;
++        return FALSE;
++    }
++    if (classic || sWildEncountersDisabled
+         || gPaletteFade.active || GetSafariZoneFlag() || FollowerNPCIsBattlePartner()) {
+         if (land) WishesWildReset();
+         return FALSE;
+@@ -266,9 +304,10 @@
+         }
+         Roam(a,px,py);
+     }
+-    if (vacant>=0 && tick>=nextSpawn) {
++    if (stepped && searchSteps) --searchSteps;
++    if (vacant >= 0 && !searchSteps && (stepped || !searchedHere)) {
++        searchedHere = TRUE;
+         SpawnActor(vacant,px,py);
+-        nextSpawn=tick+8;
+     }
+     if (stepped) WLOG("wild player t=%u tile=%d,%d\n",tick,px-MAP_OFFSET,py-MAP_OFFSET);
+     return FALSE;
+--- a/src/wild_encounter.c
++++ b/src/wild_encounter.c
+@@ -1288,3 +1288,6 @@
+ {
+     return (GetCurrentMapWildMonHeaderId() == HEADER_NONE);
+ }
++
++// XD shortcut feedback
++int wishes_visible_active(void) { notice=0; return !classic; }
+--- a/src/window.c
++++ b/src/window.c
+@@ -538,7 +538,7 @@
+     func(window.bg, window.tilemapLeft, window.tilemapTop, window.width, window.height, window.paletteNum);
+ }
+ 
+-bool32 SetWindowAttribute(u32 windowId, u32 attributeId, u32 value)
++bool32 SetWindowAttribute(u32 windowId, u32 attributeId, uintptr_t value)
+ {
+     switch (attributeId)
+     {
+@@ -565,7 +565,7 @@
+     }
+ }
+ 
+-u32 GetWindowAttribute(u32 windowId, u32 attributeId)
++uintptr_t GetWindowAttribute(u32 windowId, u32 attributeId)
+ {
+     switch (attributeId)
+     {
+@@ -584,7 +584,7 @@
+     case WINDOW_BASE_BLOCK:
+         return gWindows[windowId].window.baseBlock;
+     case WINDOW_TILE_DATA:
+-        return (u32)(gWindows[windowId].tileData);
++        return (uintptr_t)gWindows[windowId].tileData;
+     default:
+         return 0;
+     }

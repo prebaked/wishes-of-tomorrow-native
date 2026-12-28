@@ -1,0 +1,8 @@
+wait 180
+press START
+wait 100
+screenshot continue
+press A
+wait 300
+dump resumed
+screenshot resumed

@@ -1,0 +1,109 @@
+wait 180
+press START
+wait 100
+press A
+wait 300
+screenshot start
+dump start
+hold LEFT
+wait-until pos=14,22 max 350
+release LEFT
+wait 12
+hold UP
+wait-until pos=14,21 max 350
+release UP
+wait 12
+hold RIGHT
+wait-until pos=16,21 max 350
+release RIGHT
+wait 12
+hold UP
+wait 70
+release UP
+wait 85
+dump indoors
+screenshot indoors
+hold DOWN
+wait 45
+release DOWN
+wait 100
+dump outdoors
+screenshot outdoors
+hold DOWN
+wait-until pos=16,21 max 350
+release DOWN
+wait 12
+hold RIGHT
+wait-until pos=19,21 max 350
+release RIGHT
+wait 12
+hold DOWN
+wait-until pos=19,22 max 350
+release DOWN
+wait 12
+hold RIGHT
+wait-until pos=23,22 max 350
+release RIGHT
+wait 12
+hold UP
+wait-until pos=23,21 max 350
+release UP
+wait 12
+hold RIGHT
+wait-until pos=24,21 max 350
+release RIGHT
+wait 12
+hold UP
+wait-until pos=24,20 max 350
+release UP
+wait 12
+hold RIGHT
+wait-until pos=25,20 max 350
+release RIGHT
+wait 12
+hold UP
+wait-until pos=25,15 max 350
+release UP
+wait 12
+hold LEFT
+wait-until pos=22,15 max 350
+release LEFT
+wait 12
+screenshot conifer
+dump conifer
+hold UP
+wait-until pos=22,14 max 350
+release UP
+wait 12
+hold LEFT
+wait-until pos=15,14 max 350
+release LEFT
+wait 12
+hold DOWN
+wait-until pos=15,15 max 350
+release DOWN
+wait 12
+screenshot behind
+dump behind
+hold UP
+wait-until pos=15,11 max 350
+release UP
+wait 12
+hold RIGHT
+wait-until pos=34,11 max 350
+release RIGHT
+wait 12
+hold UP
+wait-until pos=34,0 max 350
+release UP
+wait 12
+hold RIGHT
+wait-until pos=35,0 max 350
+release RIGHT
+wait 12
+hold UP
+wait 40
+release UP
+wait 45
+dump neighbor
+screenshot neighbor
