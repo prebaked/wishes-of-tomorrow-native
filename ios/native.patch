@@ -304,6 +304,38 @@
  #define GBA_SRAM_SIZE UINT32_C(0x00020000)
  
  /* I/O registers more than one module reads, as offsets from GBA_IO_BASE.
+--- a/platform/host_darwin_linksyms.c
++++ b/platform/host_darwin_linksyms.c
+@@ -26,7 +26,10 @@
+ /* Empty game bss; crt0 uses these only when gba_game_objects_linked is set,
+  * which on macOS is never (weak/NULL under crt0's check). */
+ __attribute__((used)) const unsigned char game_bss_start[1] = {0};
+-__attribute__((used)) const unsigned char game_bss_end[1] = {0};
++// Alias empty bounds. Distinct const arrays give crt0 a nonzero
++// range in read-only memory on the reset after the credits.
++__asm__(".globl _game_bss_end");
++__asm__(".set _game_bss_end, _game_bss_start");
+ __attribute__((used)) const unsigned char game_bss_objects_end[1] = {0};
+ 
+ /* Address-used end markers. Only debug (debug.c CheckROMSize) and assertion
+@@ -38,9 +41,15 @@
+ /* crt0.c symbols for the reset/soft-reset copies; natively there is no
+  * linked EWRAM init, game data or game bss, so all spans are 0. */
+ __attribute__((used)) const unsigned char gba_linked_ewram_init_start[1] = {0};
+-__attribute__((used)) const unsigned char gba_linked_ewram_init_end[1] = {0};
++// Alias empty bounds. Distinct const arrays give crt0 a nonzero
++// range in read-only memory on the reset after the credits.
++__asm__(".globl _gba_linked_ewram_init_end");
++__asm__(".set _gba_linked_ewram_init_end, _gba_linked_ewram_init_start");
+ __attribute__((used)) const unsigned char game_data_start[1] = {0};
+-__attribute__((used)) const unsigned char game_data_end[1] = {0};
++// Alias empty bounds. Distinct const arrays give crt0 a nonzero
++// range in read-only memory on the reset after the credits.
++__asm__(".globl _game_data_end");
++__asm__(".set _game_data_end, _game_data_start");
+ __attribute__((used)) const unsigned char gba_game_objects_linked[1] = {0};
+ 
+ /* crt0.c's test-runner checks: with a 0-byte table and a positive entry
 --- a/platform/host_darwin_mem.c
 +++ b/platform/host_darwin_mem.c
 @@ -18,7 +18,7 @@
@@ -635,7 +667,21 @@
  /* A function pointer without the tag, as the same type. */
 --- a/platform/shape_world.c
 +++ b/platform/shape_world.c
-@@ -157,3 +157,6 @@
+@@ -105,7 +105,12 @@
+     uint16_t next_layout=WishesVisibleLayout(&cx,&cz);
+     if (!next_layout) return;
+     if (next_layout!=layout_id) load_layout(next_layout);
+-    if (!vertices || !indices || !atlas) return;
++    // No 3D cache on this layout. Keep the native field, including its
++    // per-pixel window mask for dark caves, and draw encounters in 2D.
++    if (!vertices || !indices || !atlas || (!house_preview && !heights)) {
++        if (WishesWildDraw) WishesWildDraw(pixels,cx,cz,NULL,0,0);
++        return;
++    }
+     if (house_preview) {
+         memcpy(original,pixels,sizeof(original));
+         for (int i=0;i<PIXELS;++i) depth[i]=-FLT_MAX;
+@@ -157,3 +162,6 @@
          if (wishes_layers[y][x]==254) pixels[y*WIDTH+x]=original[y*WIDTH+x];
  }
  #endif
@@ -952,6 +998,35 @@
  }
  
  void UpdateAbilityPopup(enum BattlerId battler)
+--- a/src/battle_script_commands.c
++++ b/src/battle_script_commands.c
+@@ -4788,6 +4788,13 @@
+     u32 size = cmd->size;
+     const u8 *jumpInstr = cmd->jumpInstr;
+ 
++    // jumpifbyteequal can supply two identical constant addresses (0, 0).
++    if (array1 == array2)
++    {
++        gBattlescriptCurrInstr = jumpInstr;
++        return;
++    }
++
+     u8 i;
+     for (i = 0; i < size; i++)
+     {
+@@ -5093,6 +5100,12 @@
+ 
+ static void PlayAnimation(enum BattlerId battler, u8 animId, const u16 *argPtr, const u8 *nextInstr)
+ {
++    // Both script macros default argPtr to NULL, including end-turn weather.
++    // The native CPU cannot read address zero. Keep explicit arguments intact.
++    static const u16 noArgument = 0;
++    if (!argPtr)
++        argPtr = &noArgument;
++
+     if (B_TERRAIN_BG_CHANGE == FALSE && animId == B_ANIM_RESTORE_BG)
+     {
+         // workaround for .if not working
 --- a/src/battle_setup.c
 +++ b/src/battle_setup.c
 @@ -1131,6 +1131,7 @@
@@ -962,6 +1037,26 @@
  void TrainerBattleLoadArgs(const u8 *data)
  {
      InitTrainerBattleParameter();
+--- a/src/battle_util.c
++++ b/src/battle_util.c
+@@ -6524,7 +6524,8 @@
+     case EFFECT_DOUBLE_POWER_ON_ARG_STATUS:
+         // Comatose targets treated as if asleep
+         if ((gBattleMons[battlerDef].status1 | (STATUS1_SLEEP * (ctx->abilityDef == ABILITY_COMATOSE))) & GetMoveEffectArg_Status(move)
+-         && !((GetMoveAdditionalEffectById(move, 0)->moveEffect == MOVE_EFFECT_REMOVE_STATUS) && DoesSubstituteBlockMove(battlerAtk, battlerDef, move)))
++         && !(GetMoveAdditionalEffectById(move, 0) != NULL
++              && (GetMoveAdditionalEffectById(move, 0)->moveEffect == MOVE_EFFECT_REMOVE_STATUS) && DoesSubstituteBlockMove(battlerAtk, battlerDef, move)))
+             basePower *= 2;
+         break;
+     case EFFECT_POWER_BASED_ON_TARGET_HP:
+@@ -9145,6 +9146,7 @@
+ 
+ struct Pokemon *GetIllusionMonPtr(enum BattlerId battler)
+ {
++    if (!gBattleStruct) return NULL;
+     if (gBattleStruct->illusion[battler].state == ILLUSION_NOT_SET)
+         SetIllusionMon(GetBattlerMon(battler), battler);
+     if (gBattleStruct->illusion[battler].state != ILLUSION_ON)
 --- a/src/easy_chat.c
 +++ b/src/easy_chat.c
 @@ -1344,7 +1344,7 @@
@@ -999,6 +1094,44 @@
          }
          break;
      case 4:
+--- a/src/event_data.c
++++ b/src/event_data.c
+@@ -184,18 +184,21 @@
+ {
+     if (id < VARS_START)
+         return NULL;
+-    else if (id < SPECIAL_VARS_START)
++    else if (id <= VARS_END)
+         return &gSaveBlock1Ptr->vars[id - VARS_START];
+ #if TESTING
+-    else if (id >= TESTING_VARS_START)
++    else if (id >= TESTING_VARS_START && id - TESTING_VARS_START < ARRAY_COUNT(sTestVars))
+         return &sTestVars[id - TESTING_VARS_START];
+ #endif // TESTING
+     else if (id == VAR_WOT_DEXNAV_SPECIES)
+         return &gSaveBlock3Ptr->wotDexNavSpecies;
+     else if (id == VAR_WOT_DEXNAV_STEPS)
+         return &gSaveBlock3Ptr->wotDexNavSteps;
+-    else
++    else if (id >= SPECIAL_VARS_START && id <= SPECIAL_VARS_END)
+         return gSpecialVars[id - SPECIAL_VARS_START];
++    // formatwarp emits -1 for unused coordinates. VarGet must keep
++    // literals such as 0xffff intact, outside the variable tables.
++    return NULL;
+ }
+ 
+ u16 VarGet(u16 id)
+--- a/src/field_camera.c
++++ b/src/field_camera.c
+@@ -687,7 +687,7 @@
+ u16 WishesVisibleLayout(int *x, int *y)
+ {
+     if (gMain.callback2 != CB2_Overworld || !gMapHeader.mapLayout
+-        || ArePlayerFieldControlsLocked() || gPaletteFade.active || GetFlashLevel())
++        || ArePlayerFieldControlsLocked() || gPaletteFade.active)
+         return 0;
+     *x = presentedCameraX;
+     *y = presentedCameraY;
 --- a/src/field_effect.c
 +++ b/src/field_effect.c
 @@ -852,7 +852,7 @@
@@ -1036,6 +1169,64 @@
      *val = func();
      (*script) += 4;
  }
+--- a/src/fldeff_rocksmash.c
++++ b/src/fldeff_rocksmash.c
+@@ -110,7 +110,7 @@
+ static void Task_DoFieldMove_RunFunc(u8 taskId)
+ {
+     // The function for the field move to do is stored in halves across data[8] and data[9]
+-    void (*fieldMoveFunc)(void) = (void (*)(void))(((u16)gTasks[taskId].data[8] << 16) | (u16)gTasks[taskId].data[9]);
++    void (*fieldMoveFunc)(void) = (void (*)(void))ios_ptr(((u32)(u16)gTasks[taskId].data[8] << 16) | (u16)gTasks[taskId].data[9]);
+ 
+     fieldMoveFunc();
+     gPlayerAvatar.preventStep = FALSE;
+--- a/src/fldeff_sweetscent.c
++++ b/src/fldeff_sweetscent.c
+@@ -65,16 +65,15 @@
+     BeginNormalPaletteFade(palettes, 4, 0, 8, RGB_RED);
+     taskId = CreateTask(TrySweetScentEncounter, 0);
+     gTasks[taskId].data[0] = 0;
+-    StoreWordInTwoHalfwords((u16 *)&gTasks[taskId].tPalBuffer1, (u32) palBuffer);
++    memcpy(&gTasks[taskId].data[1], &palBuffer, sizeof(palBuffer));
+     FieldEffectActiveListRemove(FLDEFF_SWEET_SCENT);
+ }
+ 
+ static void *GetPalBufferPtr(u32 taskId)
+ {
+-    u32 palBuffer;
+-
+-    LoadWordFromTwoHalfwords((u16 *)&gTasks[taskId].tPalBuffer1, &palBuffer);
+-    return (void *) palBuffer;
++    void *palBuffer;
++    memcpy(&palBuffer, &gTasks[taskId].data[1], sizeof(palBuffer));
++    return palBuffer;
+ }
+ 
+ static void FreeDestroyTask(u32 taskId)
+--- a/src/hall_of_fame.c
++++ b/src/hall_of_fame.c
+@@ -1295,7 +1295,8 @@
+ 
+ static void ClearVramOamPltt_LoadHofPal(void)
+ {
+-    u32 vramOffset, oamOffset, plttOffset;
++    // These are absolute native DMA addresses, not 32-bit offsets.
++    __UINTPTR_TYPE__ vramOffset, oamOffset, plttOffset;
+     u32 vramSize, oamSize, plttSize;
+ 
+     vramOffset = (VRAM);
+--- a/src/hall_of_fame_frlg.c
++++ b/src/hall_of_fame_frlg.c
+@@ -1116,7 +1116,8 @@
+ 
+ static void ClearVramOamPltt_LoadHofPal(void)
+ {
+-    u32 vramOffset, oamOffset, plttOffset;
++    // These are absolute native DMA addresses, not 32-bit offsets.
++    __UINTPTR_TYPE__ vramOffset, oamOffset, plttOffset;
+     u32 vramSize, oamSize, plttSize;
+ 
+     vramOffset = (VRAM);
 --- a/src/intro_frlg.c
 +++ b/src/intro_frlg.c
 @@ -1093,7 +1093,7 @@
@@ -1056,9 +1247,283 @@
          if (tTimer > 15)
          {
              tTimer = 0;
+--- a/src/item_use.c
++++ b/src/item_use.c
+@@ -1435,7 +1435,8 @@
+     bool8 cannotUse = FALSE;
+     const u8* failStr = NULL;
+     u32 i, battlerTarget;
+-    u16 hp = GetMonData(mon, MON_DATA_HP);
++    // Bag actions such as throwing a ball have no selected party member.
++    u16 hp = mon != NULL ? GetMonData(mon, MON_DATA_HP) : 0;
+ 
+     if (gPartyMenu.slotId == 0)
+         battlerTarget = B_POSITION_PLAYER_LEFT;
+--- a/src/list_menu.c
++++ b/src/list_menu.c
+@@ -13,15 +13,9 @@
+ #include "sound.h"
+ #include "constants/songs.h"
+ 
+-// GF cast Task data to ListMenu in many places, which effectively puts
+-// an upper bound on sizeof(struct ListMenu).
+-#if !defined(__APPLE__)
+-STATIC_ASSERT(sizeof(struct ListMenu) <= sizeof(((struct Task *)NULL)->data), ListMenuTooLargeForTaskData);
+-#else
+-/* macOS graft: Wishes 1.15.3's Task data buffer predates the native port's
+- * nativeDataSpill allowance; at 64 bits sizeof(ListMenu) overflows it. The
+- * game still functions (the cast is by pointer); relaxed for the port. */
+-#endif
++// A native ListMenu is 48 bytes. Task.data only has 32 and is not
++// pointer-aligned. Keep each task's typed state separate from the scheduler.
++static struct ListMenu sNativeLists[NUM_TASKS];
+ 
+ // Cursors after this point are created using a sprite with their own task.
+ // This allows them to have idle animations. Cursors prior to this are simply printed text.
+@@ -47,6 +41,9 @@
+     u16 tileTag;
+     u16 palTag;
+ };
++
++static struct ScrollIndicatorPair sNativeArrows[NUM_TASKS];
++static struct RedOutlineCursor sNativeOutlines[NUM_TASKS];
+ 
+ struct RedArrowCursor
+ {
+@@ -394,7 +391,7 @@
+ 
+ s32 ListMenu_ProcessInput(u8 listTaskId)
+ {
+-    struct ListMenu *list = (void *) gTasks[listTaskId].data;
++    struct ListMenu *list = &sNativeLists[listTaskId];
+ 
+     if (JOY_NEW(A_BUTTON))
+     {
+@@ -468,7 +465,7 @@
+ 
+ void DestroyListMenuTask(u8 listTaskId, u16 *scrollOffset, u16 *selectedRow)
+ {
+-    struct ListMenu *list = (void *) gTasks[listTaskId].data;
++    struct ListMenu *list = &sNativeLists[listTaskId];
+ 
+     if (scrollOffset != NULL)
+         *scrollOffset = list->scrollOffset;
+@@ -483,7 +480,7 @@
+ 
+ void RedrawListMenu(u8 listTaskId)
+ {
+-    struct ListMenu *list = (void *) gTasks[listTaskId].data;
++    struct ListMenu *list = &sNativeLists[listTaskId];
+ 
+     FillWindowPixelBuffer(list->template.windowId, PIXEL_FILL(list->template.fillValue));
+     ListMenuPrintEntries(list, list->scrollOffset, 0, list->template.maxShowed);
+@@ -494,7 +491,7 @@
+ // unused
+ void ChangeListMenuPals(u8 listTaskId, u8 cursorPal, u8 fillValue, u8 cursorShadowPal)
+ {
+-    struct ListMenu *list = (void *) gTasks[listTaskId].data;
++    struct ListMenu *list = &sNativeLists[listTaskId];
+ 
+     list->template.cursorPal = cursorPal;
+     list->template.fillValue = fillValue;
+@@ -504,7 +501,7 @@
+ // unused
+ void ChangeListMenuCoords(u8 listTaskId, u8 x, u8 y)
+ {
+-    struct ListMenu *list = (void *) gTasks[listTaskId].data;
++    struct ListMenu *list = &sNativeLists[listTaskId];
+ 
+     SetWindowAttribute(list->template.windowId, WINDOW_TILEMAP_LEFT, x);
+     SetWindowAttribute(list->template.windowId, WINDOW_TILEMAP_TOP, y);
+@@ -536,7 +533,7 @@
+ 
+ void ListMenuGetCurrentItemArrayId(u8 listTaskId, u16 *arrayId)
+ {
+-    struct ListMenu *list = (void *) gTasks[listTaskId].data;
++    struct ListMenu *list = &sNativeLists[listTaskId];
+ 
+     if (arrayId != NULL)
+         *arrayId = list->scrollOffset + list->selectedRow;
+@@ -544,7 +541,7 @@
+ 
+ void ListMenuGetScrollAndRow(u8 listTaskId, u16 *scrollOffset, u16 *selectedRow)
+ {
+-    struct ListMenu *list = (void *) gTasks[listTaskId].data;
++    struct ListMenu *list = &sNativeLists[listTaskId];
+ 
+     if (scrollOffset != NULL)
+         *scrollOffset = list->scrollOffset;
+@@ -554,14 +551,14 @@
+ 
+ void ListMenuSetCursorWrap(u8 listTaskId, bool8 wrap)
+ {
+-    struct ListMenu *list = (void *) gTasks[listTaskId].data;
++    struct ListMenu *list = &sNativeLists[listTaskId];
+ 
+     list->cursorWrap = wrap;
+ }
+ 
+ u16 ListMenuGetYCoordForPrintingArrowCursor(u8 listTaskId)
+ {
+-    struct ListMenu *list = (void *) gTasks[listTaskId].data;
++    struct ListMenu *list = &sNativeLists[listTaskId];
+     u8 yMultiplier = GetFontAttribute(list->template.fontId, FONTATTR_MAX_LETTER_HEIGHT) + list->template.itemVerticalPadding;
+ 
+     return list->selectedRow * yMultiplier + list->template.upText_Y;
+@@ -570,7 +567,7 @@
+ static u8 ListMenuInitInternal(struct ListMenuTemplate *listMenuTemplate, u16 scrollOffset, u16 selectedRow)
+ {
+     u8 listTaskId = CreateTask(ListMenuDummyTask, 0);
+-    struct ListMenu *list = (void *) gTasks[listTaskId].data;
++    struct ListMenu *list = &sNativeLists[listTaskId];
+ 
+     list->template = *listMenuTemplate;
+     list->scrollOffset = scrollOffset;
+@@ -936,7 +933,7 @@
+ // unused
+ s32 ListMenuGetTemplateField(u8 taskId, u8 field)
+ {
+-    struct ListMenu *data = (void *) gTasks[taskId].data;
++    struct ListMenu *data = &sNativeLists[taskId];
+ 
+     switch (field)
+     {
+@@ -980,7 +977,7 @@
+ 
+ void ListMenuSetTemplateField(u8 taskId, u8 field, s32 value)
+ {
+-    struct ListMenu *data = (void *) &gTasks[taskId].data;
++    struct ListMenu *data = &sNativeLists[taskId];
+ 
+     switch (field)
+     {
+@@ -1122,7 +1119,7 @@
+     }
+ 
+     taskId = CreateTask(Task_ScrollIndicatorArrowPair, 0);
+-    data = (void *) gTasks[taskId].data;
++    data = &sNativeArrows[taskId];
+ 
+     data->field_0 = 0;
+     data->scrollOffset = scrollOffset;
+@@ -1174,7 +1171,7 @@
+ 
+ static void Task_ScrollIndicatorArrowPair(u8 taskId)
+ {
+-    struct ScrollIndicatorPair *data = (void *) gTasks[taskId].data;
++    struct ScrollIndicatorPair *data = &sNativeArrows[taskId];
+     u16 currItem = (*data->scrollOffset);
+ 
+     if (currItem == data->fullyUpThreshold && currItem != 0xFFFF)
+@@ -1193,7 +1190,7 @@
+ void Task_ScrollIndicatorArrowPairOnMainMenu(u8 taskId)
+ {
+     s16 *data = gTasks[taskId].data;
+-    struct ScrollIndicatorPair *scrollData = (void *) data;
++    struct ScrollIndicatorPair *scrollData = &sNativeArrows[taskId];
+ 
+     if (tIsScrolled)
+     {
+@@ -1211,7 +1208,7 @@
+ 
+ void RemoveScrollIndicatorArrowPair(u8 taskId)
+ {
+-    struct ScrollIndicatorPair *data = (void *) gTasks[taskId].data;
++    struct ScrollIndicatorPair *data = &sNativeArrows[taskId];
+ 
+     if (data->tileTag != TAG_NONE)
+         FreeSpriteTilesByTag(data->tileTag);
+@@ -1368,12 +1365,12 @@
+     }
+ 
+     taskId = CreateTask(Task_RedOutlineCursor, 0);
+-    data = (void *) gTasks[taskId].data;
++    data = &sNativeOutlines[taskId];
+ 
+     data->tileTag = cursor->tileTag;
+     data->palTag = cursor->palTag;
+     data->subspriteTable.subspriteCount = ListMenuGetRedOutlineCursorSpriteCount(cursor->rowWidth, cursor->rowHeight);
+-    data->subspriteTable.subsprites = data->subspritesPtr = Alloc(data->subspriteTable.subspriteCount * 4);
++    data->subspriteTable.subsprites = data->subspritesPtr = Alloc(data->subspriteTable.subspriteCount * sizeof(*data->subspritesPtr));
+     ListMenuSetUpRedOutlineCursorSpriteOamTable(cursor->rowWidth, cursor->rowHeight, data->subspritesPtr);
+ 
+     spriteTemplate = gDummySpriteTemplate;
+@@ -1396,7 +1393,7 @@
+ 
+ static void ListMenuUpdateRedOutlineCursorObject(u8 taskId, u16 x, u16 y)
+ {
+-    struct RedOutlineCursor *data = (void *) gTasks[taskId].data;
++    struct RedOutlineCursor *data = &sNativeOutlines[taskId];
+ 
+     gSprites[data->spriteId].x = x + 120;
+     gSprites[data->spriteId].y = y + 120;
+@@ -1404,7 +1401,7 @@
+ 
+ static void ListMenuRemoveRedOutlineCursorObject(u8 taskId)
+ {
+-    struct RedOutlineCursor *data = (void *) gTasks[taskId].data;
++    struct RedOutlineCursor *data = &sNativeOutlines[taskId];
+ 
+     Free(data->subspritesPtr);
+ 
 --- a/src/m4a.c
 +++ b/src/m4a.c
-@@ -1595,7 +1595,7 @@
+@@ -122,6 +122,10 @@
+ 
+ void m4aSongNumStart(u16 n)
+ {
++    // Last entry in the bundled song_table.inc. Some move scripts put a
++    // negative pan in the effect slot. Never use that value as an index.
++    if (n > MUS_DP_VS_UXIE_MESPRIT_AZELF)
++        return;
+ #if defined(__APPLE__)
+     /* Mixer init is skipped on macOS, so gMPlayTable's players are not open
+      * and its relocated pointers are not safe to chase. Silence until the
+@@ -139,6 +143,10 @@
+ 
+ void m4aSongNumStartOrChange(u16 n)
+ {
++    // Last entry in the bundled song_table.inc. Some move scripts put a
++    // negative pan in the effect slot. Never use that value as an index.
++    if (n > MUS_DP_VS_UXIE_MESPRIT_AZELF)
++        return;
+ #if defined(__APPLE__)
+     if (SOUND_INFO_PTR == NULL || SOUND_INFO_PTR->ident != ID_NUMBER)
+         return;
+@@ -164,6 +172,10 @@
+ 
+ static void UNUSED m4aSongNumStartOrContinue(u16 n)
+ {
++    // Last entry in the bundled song_table.inc. Some move scripts put a
++    // negative pan in the effect slot. Never use that value as an index.
++    if (n > MUS_DP_VS_UXIE_MESPRIT_AZELF)
++        return;
+     const struct MusicPlayer *mplayTable = gMPlayTable;
+     const struct Song *songTable = gSongTable;
+     const struct Song *song = &songTable[n];
+@@ -179,6 +191,10 @@
+ 
+ void m4aSongNumStop(u16 n)
+ {
++    // Last entry in the bundled song_table.inc. Some move scripts put a
++    // negative pan in the effect slot. Never use that value as an index.
++    if (n > MUS_DP_VS_UXIE_MESPRIT_AZELF)
++        return;
+ #if defined(__APPLE__)
+     if (SOUND_INFO_PTR == NULL || SOUND_INFO_PTR->ident != ID_NUMBER)
+         return;
+@@ -194,6 +210,10 @@
+ 
+ static void UNUSED m4aSongNumContinue(u16 n)
+ {
++    // Last entry in the bundled song_table.inc. Some move scripts put a
++    // negative pan in the effect slot. Never use that value as an index.
++    if (n > MUS_DP_VS_UXIE_MESPRIT_AZELF)
++        return;
+     const struct MusicPlayer *mplayTable = gMPlayTable;
+     const struct Song *songTable = gSongTable;
+     const struct Song *song = &songTable[n];
+@@ -1595,7 +1615,7 @@
      READ_XCMD_BYTE(wav, 2)
      READ_XCMD_BYTE(wav, 3)
  
@@ -1091,17 +1556,81 @@
  }
 --- a/src/naming_screen.c
 +++ b/src/naming_screen.c
-@@ -729,6 +729,7 @@
+@@ -369,6 +369,7 @@
+ static void Task_HandlePageSwapAnim(u8);
+ static bool8 IsPageSwapAnimNotInProgress(void);
+ static void TryStartButtonFlash(u8, bool8, bool8);
++static void Task_HandleInput(u8);
+ static void Task_UpdateButtonFlash(u8);
+ static u16 GetButtonPalOffset(u8);
+ static void RestoreButtonColor(u8);
+@@ -727,8 +728,19 @@
+             SetMainCallback2(BattleMainCB2);
+         else
              SetMainCallback2(sNamingScreen->returnCallback);
++        // Returning straight to BattleMainCB2 runs the naming sprites and
++        // tasks again unless they are retired before freeing their state.
++        // Remove the flash task before unlinking the currently running task.
++        u8 flash = FindTaskIdByFunc(Task_UpdateButtonFlash);
++        u8 input = FindTaskIdByFunc(Task_HandleInput);
++        if (flash != TASK_NONE)
++            DestroyTask(flash);
++        if (input != TASK_NONE)
++            DestroyTask(input);
          DestroyTask(FindTaskIdByFunc(Task_NamingScreen));
++        ResetSpriteData();
          FreeAllWindowBuffers();
 +        ResetVHBlank();
          FREE_AND_SET_NULL(sNamingScreen);
      }
      return FALSE;
+--- a/src/overworld.c
++++ b/src/overworld.c
+@@ -571,8 +571,12 @@
+     struct ObjectEventTemplate *savObjTemplates = gSaveBlock1Ptr->objectEventTemplates;
+     s32 i;
+ 
++    // Refresh only scripts that exist on this map. On open water the
++    // object table may be NULL. Never retain a saved native script pointer
++    // in an unused slot across launches.
++    s32 count = mapHeaderObjTemplates ? gMapHeader.events->objectEventCount : 0;
+     for (i = 0; i < OBJECT_EVENT_TEMPLATES_COUNT; i++)
+-        savObjTemplates[i].script = mapHeaderObjTemplates[i].script;
++        savObjTemplates[i].script = i < count ? mapHeaderObjTemplates[i].script : NULL;
+ }
+ 
+ static struct ObjectEventTemplate *GetObjectEventTemplate(u8 localId)
 --- a/src/party_menu.c
 +++ b/src/party_menu.c
-@@ -4880,7 +4880,7 @@
+@@ -611,22 +611,17 @@
+     TransferPlttBuffer();
+ }
+ 
++// Let the native frame loop service pending background DMA between states.
+ static void CB2_InitPartyMenu(void)
+ {
+-    while (TRUE)
+-    {
+-        if (MenuHelpers_ShouldWaitForLinkRecv() == TRUE || ShowPartyMenu() == TRUE || MenuHelpers_IsLinkActive() == TRUE)
+-            break;
+-    }
++    if (!MenuHelpers_ShouldWaitForLinkRecv())
++        ShowPartyMenu();
+ }
+ 
+ static void CB2_ReloadPartyMenu(void)
+ {
+-    while (TRUE)
+-    {
+-        if (MenuHelpers_ShouldWaitForLinkRecv() == TRUE || ReloadPartyMenu() == TRUE || MenuHelpers_IsLinkActive() == TRUE)
+-            break;
+-    }
++    if (!MenuHelpers_ShouldWaitForLinkRecv())
++        ReloadPartyMenu();
+ }
+ 
+ static bool8 ShowPartyMenu(void)
+@@ -4880,7 +4875,7 @@
              ClearStdWindowAndFrameToTransparent(6, 0);
              ClearWindowTilemap(6);
              DisplayPartyMenuStdMessage(5);
@@ -1110,7 +1639,7 @@
              return;
          }
          break;
-@@ -4965,7 +4965,7 @@
+@@ -4965,7 +4960,7 @@
              ClearStdWindowAndFrameToTransparent(6, 0);
              ClearWindowTilemap(6);
              DisplayPartyMenuStdMessage(5);
@@ -1119,7 +1648,7 @@
              return;
          }
          break;
-@@ -5080,7 +5080,7 @@
+@@ -5080,7 +5075,7 @@
              ClearStdWindowAndFrameToTransparent(6, 0);
              ClearWindowTilemap(6);
              DisplayPartyMenuStdMessage(5);
@@ -1128,7 +1657,7 @@
              return;
          }
          break;
-@@ -5180,7 +5180,7 @@
+@@ -5180,7 +5175,7 @@
              ClearStdWindowAndFrameToTransparent(6, 0);
              ClearWindowTilemap(6);
              DisplayPartyMenuStdMessage(5);
@@ -1137,7 +1666,7 @@
              return;
          }
          break;
-@@ -6608,7 +6608,7 @@
+@@ -6608,7 +6603,7 @@
          }
          break;
      case 7:
@@ -1146,7 +1675,7 @@
          break;
      }
  }
-@@ -6804,7 +6804,7 @@
+@@ -6804,7 +6799,7 @@
          }
          break;
      case 5:
@@ -1155,6 +1684,24 @@
          break;
      }
  }
+@@ -7746,7 +7741,7 @@
+     {
+         j = 1;
+         partyIndexes[0] = gBattlerPartyIndexes[leftBattler];
+-        for (i = 0; i < PARTY_SIZE; i++)
++        for (i = 0; i < PARTY_SIZE && j < PARTY_SIZE; i++)
+         {
+             if (i != partyIndexes[0])
+             {
+@@ -7766,7 +7761,7 @@
+         j = 2;
+         partyIndexes[0] = gBattlerPartyIndexes[leftBattler];
+         partyIndexes[1] = gBattlerPartyIndexes[rightBattler];
+-        for (i = 0; i < PARTY_SIZE; i++)
++        for (i = 0; i < PARTY_SIZE && j < PARTY_SIZE; i++)
+         {
+             if (i != partyIndexes[0] && i != partyIndexes[1])
+             {
 --- a/src/pokeball.c
 +++ b/src/pokeball.c
 @@ -730,8 +730,8 @@
@@ -1213,6 +1760,15 @@
  #endif //MODERN || BUGFIX
  
  static void Task_HandleMonAnimation(u8 taskId)
+@@ -527,7 +527,7 @@
+         // Task_HandleMonAnimation handles more than just KO animations,
+         // but if the counter is non-zero then only KO animations are running.
+         // This assumption is not checked.
+-        if (gBattleStruct->battlerKOAnimsRunning > 0)
++        if (gBattleStruct && gBattleStruct->battlerKOAnimsRunning > 0)
+             gBattleStruct->battlerKOAnimsRunning--;
+         DestroyTask(taskId);
+     }
 --- a/src/pokemon_jump.c
 +++ b/src/pokemon_jump.c
 @@ -1518,7 +1518,7 @@
@@ -1496,7 +2052,7 @@
  struct FieldWild
  {
      struct Pokemon mon;
-@@ -23,7 +23,11 @@
+@@ -23,9 +23,15 @@
  
  static struct FieldWild pack[WILD_SLOTS];
  static bool8 classic, configured, replacing, tracing;
@@ -1507,17 +2063,84 @@
 +static u8 searchSteps;
 +static bool8 searchedHere;
  static rng_value_t motion;
- static const struct WildPokemonInfo *land;
+-static const struct WildPokemonInfo *land;
++static const struct WildPokemonInfo *habitatTable;
++static enum WildPokemonArea habitatArea;
++static int visit = -1;
  static u32 leader;
-@@ -35,7 +39,6 @@
+ static bool8 randomized;
+ #define WLOG(...) do { if (tracing) fprintf(stderr, __VA_ARGS__); } while(0)
+@@ -33,9 +39,8 @@
+ void WishesWildReset(void)
+ {
      for (int i=0; i<WILD_SLOTS; i++) pack[i].active = FALSE;
-     land = NULL;
+-    land = NULL;
++    habitatTable = NULL;
      replacing = FALSE;
 -    nextSpawn = 0;
  }
  
  static void ConfigureGrass(void)
-@@ -141,13 +144,32 @@
+@@ -58,7 +63,7 @@
+ 
+ static bool8 WishesWildReplacesSteps(void)
+ {
+-    return replacing && !classic && gMapHeader.mapLayoutId == LAYOUT_MELTING_MILE;
++    return replacing && !classic && visit == (gSaveBlock1Ptr->location.mapGroup * 256 + gSaveBlock1Ptr->location.mapNum);
+ }
+ 
+ static int Distance(int x, int y, int px, int py)
+@@ -68,6 +73,9 @@
+ 
+ static bool8 Habitat(int x, int y)
+ {
++    if ((unsigned)(x-MAP_OFFSET) >= gMapHeader.mapLayout->width
++     || (unsigned)(y-MAP_OFFSET) >= gMapHeader.mapLayout->height
++     || MapGridGetCollisionAt(x,y)) return FALSE;
+     const struct MapEvents *events = gMapHeader.events;
+     if (events) {
+         for (int i=0;i<events->coordEventCount;i++)
+@@ -75,10 +83,10 @@
+         for (int i=0;i<events->warpCount;i++)
+             if (events->warps[i].x==x-MAP_OFFSET && events->warps[i].y==y-MAP_OFFSET) return FALSE;
+     }
+-    return (unsigned)(x-MAP_OFFSET)<gMapHeader.mapLayout->width
+-        && (unsigned)(y-MAP_OFFSET)<gMapHeader.mapLayout->height
+-        && !MapGridGetCollisionAt(x,y)
+-        && MetatileBehavior_IsLandWildEncounter(MapGridGetMetatileBehaviorAt(x,y));
++    u8 tile = MapGridGetMetatileBehaviorAt(x,y);
++    return habitatArea == WILD_AREA_WATER
++        ? MetatileBehavior_IsWaterWildEncounter(tile)
++        : MetatileBehavior_IsLandWildEncounter(tile);
+ }
+ 
+ static bool8 Vacant(int x, int y)
+@@ -115,14 +123,17 @@
+         if (pal) a->palette = pal;
+     }
+ #endif
+-    if (!a->palette) a->palette = GetMonSpritePalFromSpecies(species,a->shiny,female);
+-    if (!a->palette || !art->anims || !art->images || !art->images->data || !art->compressed
+-        || (art->width!=32 && art->width!=64) || art->width!=art->height) return FALSE;
+-    const u32 *src = (const u32 *)art->images->data;
++    // Custom forms such as the Distortion World ghosts have no walk sheet.
++    // Use their own front pose and palette without changing the encounter roll.
++    bool8 walk = a->palette && art->anims && art->images && art->images->data && art->compressed
++        && (art->width==32 || art->width==64) && art->width==art->height;
++    const u32 *src = walk ? (const u32 *)art->images->data : info->frontPic;
++    if (!walk) a->palette = GetMonSpritePalFromSpecies(species,a->shiny,female);
++    if (!src || !a->palette) return FALSE;
+     u32 size = GetDecompressedDataSize(src);
+-    a->anims = art->anims;
+-    a->width = art->width;
+-    a->frames = size/(art->width*art->width/2);
++    a->anims = walk ? art->anims : NULL;
++    a->width = walk ? art->width : 64;
++    a->frames = size/(a->width*a->width/2);
+     if (size>sizeof(a->sheet) || !a->frames) return FALSE;
+     DecompressDataWithHeaderWram(src,a->sheet);
+     for (a->bottom=a->width-1; a->bottom>=0; a->bottom--)
+@@ -141,38 +152,71 @@
           IsMonShiny(mon),GetMonData(mon,MON_DATA_PERSONALITY),hash,randomized);
  }
  
@@ -1533,8 +2156,8 @@
 +    if (wishes_live_wild)
 +        gRngValue = LocalRandomSeed(wishes_wild_seed());
 +    bool8 ok = partner
-+        ? TryDoDoubleWildBattle() && TryGenerateWildMon(land,WILD_AREA_LAND,WILD_CHECK_KEEN_EYE)
-+        : TryGenerateWildMon(land,WILD_AREA_LAND,WILD_CHECK_REPEL|WILD_CHECK_KEEN_EYE);
++        ? TryDoDoubleWildBattle() && TryGenerateWildMon(habitatTable,habitatArea,WILD_CHECK_KEEN_EYE)
++        : TryGenerateWildMon(habitatTable,habitatArea,WILD_CHECK_REPEL|WILD_CHECK_KEEN_EYE);
 +    if (wishes_live_wild)
 +        gRngValue = saved;
 +    return ok;
@@ -1551,12 +2174,32 @@
      if (ok) a->mon=gEnemyParty[0];
      memcpy(gEnemyParty,held,sizeof(held));
      gEnemyPartyCount=count;
-@@ -166,13 +188,20 @@
+-    return ok && LoadWildArt(a);
++    if (!ok) return FALSE;
++    if (LoadWildArt(a)) return TRUE;
++    // A missing sprite must never make a species impossible to encounter.
++    replacing=FALSE;
++    wishes_trace("wild art unavailable species=%u",GetMonData(&a->mon,MON_DATA_SPECIES));
++    return FALSE;
+ }
+ 
+ static void SpawnActor(int id, int px, int py)
+ {
+     int x=0,y=0, candidates=0;
++    u8 height = MapGridGetElevationAt(px,py);
+     for (int j=py-4;j<=py+4;j++)
+         for (int i=px-7;i<=px+7;i++) {
+-            if (Distance(i,j,px,py)<3 || !Vacant(i,j)) continue;
++            if (Distance(i,j,px,py)<3 || !Vacant(i,j) || IsElevationMismatchAt(height,i,j)) continue;
+             bool8 room=TRUE;
+             for (int k=0;k<WILD_SLOTS;k++)
+                 if (pack[k].active && Distance(i,j,pack[k].x,pack[k].y)<2) room=FALSE;
              if (room && LocalRandom(&motion)%++candidates==0) { x=i; y=j; }
          }
      struct FieldWild *a=&pack[id];
 -    if (!candidates || !RollActor(a)) return;
-+    if (!candidates) return;
++    if (!candidates) { replacing=FALSE; return; }
++    replacing=TRUE;
 +    // A blocked encounter (Repel, ability or missing art) still costs a roll.
 +    // Empty terrain does not. Never spend another roll standing still.
 +    searchSteps = SEARCH_STEPS;
@@ -1573,11 +2216,12 @@
      WLOG("wild at id=%d tile=%d,%d style=%d size=%d frames=%d\n",id,x-MAP_OFFSET,y-MAP_OFFSET,a->behavior,a->width,a->frames);
  }
  
-@@ -208,11 +237,14 @@
+@@ -208,11 +252,15 @@
  static bool8 WildContact(int id)
  {
      struct Pokemon first=pack[id].mon;
 -    bool8 pair=TryDoDoubleWildBattle() && TryGenerateWildMon(land,WILD_AREA_LAND,WILD_CHECK_KEEN_EYE);
++    gIsSurfingEncounter = habitatArea == WILD_AREA_WATER;
 +    bool8 pair=GenerateVisibleMon(TRUE);
      if (pair) gEnemyParty[1]=gEnemyParty[0];
      else ZeroEnemyPartyMons();
@@ -1589,22 +2233,61 @@
      WishesWildReset();
      RestartWildEncounterImmunitySteps();
      if (pair) BattleSetup_StartDoubleWildBattle();
-@@ -223,7 +255,13 @@
+@@ -223,9 +271,17 @@
  bool8 WishesWildStep(s16 px, s16 py, bool8 stepped)
  {
      ConfigureGrass();
 -    if (classic || gMapHeader.mapLayoutId!=LAYOUT_MELTING_MILE || sWildEncountersDisabled
-+    if (gMapHeader.mapLayoutId != LAYOUT_MELTING_MILE) {
-+        if (land) WishesWildReset();
-+        searchSteps = 0;
-+        searchedHere = FALSE;
++    // Connections may reuse a layout or a table. Only a new map resets pacing.
++    int map=gSaveBlock1Ptr->location.mapGroup * 256 + gSaveBlock1Ptr->location.mapNum;
++    if (visit != map) {
++        WishesWildReset();
++        visit=map;
++        searchSteps=0;
++        searchedHere=FALSE;
++    }
++    if (classic || !gMapHeader.mapLayout || sWildEncountersDisabled
+         || gPaletteFade.active || GetSafariZoneFlag() || FollowerNPCIsBattlePartner()) {
+-        if (land) WishesWildReset();
++        if (habitatTable) WishesWildReset();
+         return FALSE;
+     }
+     // No synthetic party or story progression in the shipping preview.
+@@ -234,19 +290,27 @@
+         if (GetMonData(&gPlayerParty[k],MON_DATA_HP) && !GetMonData(&gPlayerParty[k],MON_DATA_IS_EGG)) { ready=TRUE; break; }
+     u32 header=GetCurrentMapWildMonHeaderId();
+     if (!ready || header==HEADER_NONE) { WishesWildReset(); return FALSE; }
+-    enum TimeOfDay when=GetTimeOfDayForEncounters(header,WILD_AREA_LAND);
+-    const struct WildPokemonInfo *table=gWildMonHeaders[header].encounterTypes[when].landMonsInfo;
++    enum WildPokemonArea area = TestPlayerAvatarFlags(PLAYER_AVATAR_FLAG_SURFING | PLAYER_AVATAR_FLAG_UNDERWATER)
++        ? WILD_AREA_WATER : WILD_AREA_LAND;
++    if (area == WILD_AREA_WATER && AreLegendariesInSootopolisPreventingEncounters()) {
++        WishesWildReset();
 +        return FALSE;
 +    }
-+    if (classic || sWildEncountersDisabled
-         || gPaletteFade.active || GetSafariZoneFlag() || FollowerNPCIsBattlePartner()) {
-         if (land) WishesWildReset();
-         return FALSE;
-@@ -266,9 +304,10 @@
++    enum TimeOfDay when=GetTimeOfDayForEncounters(header,area);
++    const struct WildEncounterTypes *types=&gWildMonHeaders[header].encounterTypes[when];
++    const struct WildPokemonInfo *table=area == WILD_AREA_WATER ? types->waterMonsInfo : types->landMonsInfo;
+     if (!table || !table->encounterRate) { WishesWildReset(); return FALSE; }
+     bool8 randMode=WotRandomizerOption(FLAG_WOT_RAND_WILD);
+     u32 pid=GetMonData(&gPlayerParty[0],MON_DATA_PERSONALITY);
+-    if (table!=land || pid!=leader || randMode!=randomized) {
++    if (area!=habitatArea || table!=habitatTable || pid!=leader || randMode!=randomized) {
+         WishesWildReset();
+-        land=table; leader=pid; randomized=randMode;
++        habitatArea=area;
++        replacing=TRUE;
++        habitatTable=table; leader=pid; randomized=randMode;
+         motion=LocalRandomSeed(Random32());
+-        WLOG("wild enter player=%d,%d time=%d\n",px-MAP_OFFSET,py-MAP_OFFSET,when);
++        WLOG("wild enter player=%d,%d time=%d map=%d.%d area=%d\n",px-MAP_OFFSET,py-MAP_OFFSET,when,map>>8,map&255,area);
+     }
+     tick++;
+-    replacing=TRUE;
+     int vacant=-1;
+     for (int i=0;i<WILD_SLOTS;i++) {
+         struct FieldWild *a=&pack[i];
+@@ -266,9 +330,10 @@
          }
          Roam(a,px,py);
      }
@@ -1617,9 +2300,47 @@
      }
      if (stepped) WLOG("wild player t=%u tile=%d,%d\n",tick,px-MAP_OFFSET,py-MAP_OFFSET);
      return FALSE;
+@@ -295,8 +360,8 @@
+     int sx=x-cx+120, sy=z-cy+80;
+     int scale=w==-1 ? WishesWildProject(x,z,&sx,&sy) : 256;
+     if (sx<-32 || sx>=272 || sy<0 || sy>=211) return;
+-    const union AnimCmd *walk=a->anims[ANIM_STD_GO_SOUTH+a->facing];
+-    const union AnimCmd *idle=a->anims[ANIM_STD_FACE_SOUTH+a->facing];
++    const union AnimCmd *walk=a->anims ? a->anims[ANIM_STD_GO_SOUTH+a->facing] : NULL;
++    const union AnimCmd *idle=a->anims ? a->anims[ANIM_STD_FACE_SOUTH+a->facing] : NULL;
+     int phase=(tick+13*(a-pack))%96;
+     int bob=a->travel ? ((a->travel&7)>=4) : (phase<11);
+     const union AnimCmd *pose=idle;
+@@ -321,7 +386,7 @@
+         *c-=(*c&0x739c)>>2;
+     }
+     // Foot-anchored cutout. Leave the source grass tips in front of the lower body.
+-    int size=((a->width==64 ? 40 : a->width)*scale+128)/256;
++    int size=((!a->anims ? 32 : a->width==64 ? 40 : a->width)*scale+128)/256;
+     for (int j=0;j<size;j++) {
+         int iy=a->bottom-j*a->width/size, py=sy-j-bob;
+         if (iy<0) break;
 --- a/src/wild_encounter.c
 +++ b/src/wild_encounter.c
-@@ -1288,3 +1288,6 @@
+@@ -746,7 +746,7 @@
+                     return TRUE;
+                 }
+ 
+-                if (WishesWildReplacesSteps())
++                if (WishesWildReplacesSteps() && habitatArea == WILD_AREA_LAND)
+                     return FALSE;
+                 // try a regular wild land encounter
+                 if (TryGenerateWildMon(gWildMonHeaders[headerId].encounterTypes[timeOfDay].landMonsInfo, WILD_AREA_LAND, WILD_CHECK_REPEL | WILD_CHECK_KEEN_EYE) == TRUE)
+@@ -805,6 +805,8 @@
+                 BattleSetup_StartRoamerBattle();
+                 return TRUE;
+             }
++            else if (WishesWildReplacesSteps() && habitatArea == WILD_AREA_WATER)
++                return FALSE;
+             else // try a regular surfing encounter
+             {
+                 if (TryGenerateWildMon(gWildMonHeaders[headerId].encounterTypes[timeOfDay].waterMonsInfo, WILD_AREA_WATER, WILD_CHECK_REPEL | WILD_CHECK_KEEN_EYE) == TRUE)
+@@ -1288,3 +1290,6 @@
  {
      return (GetCurrentMapWildMonHeaderId() == HEADER_NONE);
  }
