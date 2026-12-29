@@ -1,4 +1,4 @@
-# iOS development overlay · build 13
+# iOS development overlay · build 14
 
 The pre-change source is on ios/xd-build11-snapshot. This snapshot targets the assembly at cb7845f. The root build describes the pinned dependencies. The artwork, generated assets, game, SDL, signatures, device configuration and profiles stay local. The upstream licenses and credits in the root README apply.
 
@@ -12,9 +12,19 @@ Unpack SDL 2.32.10 into ios/SDL2-2.32.10 and apply sdl.patch there with patch -p
     codesign -f -s "$SIGNING_IDENTITY" --entitlements sign.plist Wishes.app
     codesign --verify --strict --deep Wishes.app
 
-Export player data before any upgrade. Sign with the same identity and install over the same app. Never uninstall as a recovery step. Use the D-pad, A and B or touch for the checkpoint picker. The game uses a controller. LB plus B switches encounter modes, LB plus X switches voxels and LB plus Y changes camera. Visible encounters follow local land and Surf tables with one roaming individual and at least 32 exploration steps between rolls during a visit. Encounters retain the engine’s own rarity, abilities, Repel and double-battle handling. Special encounters keep their own triggers. The local recorder rotates four files under Documents/Diagnostics. Set DEVICE_ID and PRODUCT_BUNDLE_IDENTIFIER to use collect-wishes.py.
+Export player data before any upgrade. Sign with the same identity and install over the same app. Never uninstall as a recovery step. The game uses a controller. LB plus B switches encounter modes, LB plus X switches voxels and LB plus Y changes camera. Visible encounters follow local land and Surf tables with one roaming individual and at least 32 exploration steps between rolls during a visit. Encounters retain the engine’s own rarity, abilities, Repel and double-battle handling. Special encounters keep their own triggers. The local recorder rotates four files under Documents/Diagnostics. Set DEVICE_ID and PRODUCT_BUNDLE_IDENTIFIER to use collect-wishes.py.
 
 For isolated ARM64 Mac replays install a native SDL2 dylib in game/build and run python3 mac-check.py. The battlecheck argument uses the temporary profile under HOME/tmp/WishesQA9 containing check.replay and a disposable save plus clock. Set HOME to a private test directory. The default replay stream is deterministic. WISHES_LIVE_WILD=1 exercises live generation.
+
+## Starting the game
+
+Wishes opens on the game title screen. Press Start or tap to reach the main menu. **Continue** opens your manual save. **Load Autosave** shows up to ten checkpoints, newest first, with the location and local time of each save. Use Up and Down to select, Left and Right to switch pages, A to load or B to go back. You can also tap an entry. Selecting a checkpoint returns directly to the field. A later in-game save commits the restored progress to your manual save.
+
+### Build 14 validation
+
+All ten checkpoints in a private test profile restored to the expected positions without writing to the manual save. The signed device replay covered the title, menu, cancellation and direct restore. A separate host test saved after a restore and reopened that position with Continue. The controller paths were tested with replays. Physical touch input still needs a hands-on check.
+
+The checkpoint loader checks sector IDs, checksums, party size and map bounds. When changing map groups, update the group lengths in the save loader to match the enabled entries in `data/maps/groups.inc`.
 
 ## Build 13 validation
 

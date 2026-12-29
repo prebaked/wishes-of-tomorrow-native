@@ -629,15 +629,6 @@
  #else
      return audio_init(FRAME_AUDIO_SAMPLE_RATE_HZ, o->silent ? AUDIO_SILENT : AUDIO_DEVICE);
  #endif
-@@ -353,6 +353,8 @@
-     switch (status) {
-     case SAVE_FILE_OK:
-     case SAVE_FILE_NEW:
-+        extern void wishes_restore_image(void *);
-+        wishes_restore_image(flash_image());
-         return 0;
-     case SAVE_FILE_FOREIGN_LAYOUT:
-         if (save_file_loaded_layout(&layout) && layout.layout_id == SAVE_FILE_LAYOUT_ID)
 --- a/platform/north_scene.c
 +++ b/platform/north_scene.c
 @@ -471,3 +471,6 @@
@@ -799,6 +790,39 @@
      SDL_RenderPresent(state.renderer); /* returns void */
  #ifdef __APPLE__
      extern void WishesPresentationProbe(const uint16_t *);
+@@ -249,13 +306,32 @@
+     return (SDL_GetWindowFlags(state.window) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
+ }
+ 
++// SDL2 normalizes finger events to our render viewport, including rotation.
++static int menuTapX, menuTapY;
++static bool menuTap;
++int WishesTakeMenuTap(int *x, int *y)
++{
++    if (!menuTap) return 0;
++    menuTap = false;
++    if (x) *x = menuTapX;
++    if (y) *y = menuTapY;
++    return 1;
++}
++
+ bool video_poll_events(void (*on_event)(const union SDL_Event *event, void *ctx), void *ctx)
+ {
+     if (!state.initialised || state.headless)
+         return true;
+     bool keep_running = true;
+     SDL_Event event;
++    menuTap = false;
+     while (SDL_PollEvent(&event) != 0) {
++        if (event.type == SDL_FINGERUP && event.tfinger.x > 0 && event.tfinger.x < 1
++            && event.tfinger.y > 0 && event.tfinger.y < 1) {
++            menuTapX = (int)(event.tfinger.x * VIDEO_WIDTH);
++            menuTapY = (int)(event.tfinger.y * VIDEO_HEIGHT);
++            menuTap = true;
++        }
+         if (on_event != NULL)
+             on_event(&event, ctx);
+         if (event.type == SDL_QUIT || (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_CLOSE))
 --- /dev/null
 +++ b/platform/wishes_fit.h
 @@ -0,0 +1,10 @@
@@ -1543,6 +1567,456 @@
          ReadKeys();
  #if defined(__APPLE__)
          agbmain_trace(82);
+--- a/src/main_menu_bw.c
++++ b/src/main_menu_bw.c
+@@ -20,6 +20,7 @@
+ #include "pokemon_icon.h"
+ #include "region_map.h"
+ #include "save.h"
++#include "m4a.h"
+ #include "scanline_effect.h"
+ #include "sound.h"
+ #include "sprite.h"
+@@ -46,7 +47,6 @@
+ static const u8 sText_Continue[] = _("CONTINUE");
+ static const u8 sText_NewGame[] = _("NEW GAME");
+ static const u8 sText_Option[]  = _("OPTION");
+-static const u8 sText_Team[]    = _("Team:");
+ static const u8 sText_Badges[]  = _("Badges: ");
+ static const u8 sText_Time[]    = _("Time: ");
+ static const u8 sText_Pokedex[] = _("Pokédex: ");
+@@ -338,6 +338,187 @@
+         Task_PrintMainMenuText(taskId);
+ }
+ 
++// Reuse the three-tile BW action panel and its palette swap for each row.
++// The full-size Continue panel loses three middle tile rows to make room.
++enum { AUTOSAVES_PER_PAGE = 5, MAX_AUTOSAVES = 10 };
++static const u8 sText_Autosave[] = _("LOAD AUTOSAVE");
++static const u8 sText_Back[] = _("{B_BUTTON} BACK");
++static const u8 sText_Load[] = _("{A_BUTTON} LOAD");
++static const u8 sText_Empty[] = _("No autosaves yet.");
++static const u8 sText_Invalid[] = _("Could not load autosave.");
++static const u8 sText_Page[] = { CHAR_LEFT_ARROW, CHAR_SPACE, CHAR_0, CHAR_SLASH, CHAR_0, CHAR_SPACE, CHAR_RIGHT_ARROW, EOS };
++static const u8 sText_Months[][4] = {
++    _("JAN"), _("FEB"), _("MAR"), _("APR"), _("MAY"), _("JUN"),
++    _("JUL"), _("AUG"), _("SEP"), _("OCT"), _("NOV"), _("DEC"),
++};
++extern int wishes_history_refresh(void);
++extern const struct SaveSector *wishes_history_entry(unsigned index, int *components);
++extern void wishes_history_close(void);
++extern bool32 WishesCheckpointValid(const struct SaveSector *image);
++extern bool32 WishesLoadCheckpoint(const struct SaveSector *image);
++extern int WishesTakeMenuTap(int *x, int *y);
++extern void wishes_trace(const char *, ...);
++static struct {
++    u8 count;
++    u8 cursor;
++    u8 indices[MAX_AUTOSAVES];
++    u16 panel[3][32];
++} sHistory;
++
++static void ReadAutosaves(void)
++{
++    int count = wishes_history_refresh();
++    sHistory.count = sHistory.cursor = 0;
++    for (int i = 0; i < count && i < MAX_AUTOSAVES; ++i)
++        if (WishesCheckpointValid(wishes_history_entry(i, NULL)))
++            sHistory.indices[sHistory.count++] = i;
++}
++
++static void DrawPanel(int top, int palette)
++{
++    u16 *bg = (u16 *)BG_SCREEN_ADDR(29) + 32 * top;
++    for (int row = 0; row < 3; row++)
++        for (int x = 2; x < 28; x++)
++            bg[32 * row + x] = (sHistory.panel[row][x] & 0x0FFF) | (palette << 12);
++}
++
++static void HighlightPanel(int palette)
++{
++    for (int i = 1; i <= AUTOSAVES_PER_PAGE; i++)
++        LoadPalette(i == palette ? sPalMainMenuSel : sPalMainMenuNoSel, 16 * i, 32);
++}
++
++static void PrintLocation(const u8 *name, int x, int y, int width)
++{
++    u8 shortName[64];
++    int n = min(StringLength(name), sizeof(shortName) - 1);
++    memcpy(shortName, name, n);
++    shortName[n] = EOS;
++    while (n > 1 && GetStringWidth(FONT_NORMAL, shortName, 0) > width)
++    {
++        shortName[--n] = EOS;
++        shortName[n - 1] = CHAR_ELLIPSIS;
++    }
++    PrintMainMenuItem(shortName, x, y, 0);
++}
++
++static void PrintAutosaveEntry(int index, int y)
++{
++    int date[5];
++    const struct SaveSector *image = wishes_history_entry(sHistory.indices[index], date);
++    struct WarpData warp;
++    memcpy(&warp, image[SECTOR_ID_SAVEBLOCK1_START].data + offsetof(struct SaveBlock1, location), sizeof(warp));
++    const struct MapHeader *map = Overworld_GetMapHeaderByGroupAndId(warp.mapGroup, warp.mapNum);
++    GetMapNameGeneric(gStringVar4, map->regionMapSectionId);
++    PrintLocation(gStringVar4, 24, y, 102);
++    u8 stamp[24];
++    u8 *p = StringCopy(stamp, sText_Months[date[0] - 1]);
++    *p++ = CHAR_SPACE;
++    p = ConvertIntToDecimalStringN(p, date[1], STR_CONV_MODE_LEADING_ZEROS, 2);
++    *p++ = CHAR_SPACE;
++    *p++ = CHAR_SPACE;
++    p = ConvertIntToDecimalStringN(p, date[2], STR_CONV_MODE_LEADING_ZEROS, 2);
++    *p++ = CHAR_COLON;
++    p = ConvertIntToDecimalStringN(p, date[3], STR_CONV_MODE_LEADING_ZEROS, 2);
++    *p++ = CHAR_COLON;
++    ConvertIntToDecimalStringN(p, date[4], STR_CONV_MODE_LEADING_ZEROS, 2);
++    PrintMainMenuItem(stamp, 215 - GetStringWidth(FONT_NORMAL, stamp, 0), y, 0);
++}
++
++static void DrawAutosaves(bool8 failed)
++{
++    int page = sHistory.cursor / AUTOSAVES_PER_PAGE;
++    int first = page * AUTOSAVES_PER_PAGE;
++    int rows = min(AUTOSAVES_PER_PAGE, sHistory.count - first);
++    FillWindowPixelBuffer(MAIN_MENU_WINDOW_TEXT, PIXEL_FILL(0));
++    CpuFill16(0, (void *)BG_SCREEN_ADDR(29), 32 * 20 * sizeof(u16));
++    DrawPanel(0, 6);
++    LoadPalette(sPalMainMenuNoSel, 16 * 6, 32);
++    PrintMainMenuItem(sText_Autosave, 24, 8, 0);
++    if (sHistory.count > AUTOSAVES_PER_PAGE)
++    {
++        u8 indicator[sizeof(sText_Page)];
++        memcpy(indicator, sText_Page, sizeof(indicator));
++        indicator[2] += page + 1;
++        indicator[4] += 2;
++        PrintMainMenuItem(indicator, 175, 8, 0);
++    }
++    if (!rows || failed)
++    {
++        DrawPanel(6, 1);
++        PrintMainMenuItem(failed ? sText_Invalid : sText_Empty, 24, 56, 0);
++    }
++    else
++    {
++        for (int row = 0; row < rows; row++)
++        {
++            DrawPanel(3 * (row + 1), row + 1);
++            PrintAutosaveEntry(first + row, 32 + 24 * row);
++        }
++        PrintMainMenuItem(sText_Load, 24, 144, 0);
++    }
++    PrintMainMenuItem(sText_Back, 178, 144, 0);
++    PutWindowTilemap(MAIN_MENU_WINDOW_TEXT);
++    CopyWindowToVram(MAIN_MENU_WINDOW_TEXT, COPYWIN_FULL);
++    HighlightPanel(1 + sHistory.cursor % AUTOSAVES_PER_PAGE);
++}
++
++#define tHistory data[2]
++#define tLoadFailed data[3]
++static void Task_HandleAutosaves(u8 taskId)
++{
++    if (gPaletteFade.active)
++        return;
++    int x, y;
++    bool8 tap = WishesTakeMenuTap(&x, &y);
++    bool8 failed = gTasks[taskId].tLoadFailed;
++    int old = sHistory.cursor, next = old;
++    bool8 load = JOY_NEW(A_BUTTON | START_BUTTON);
++    if (JOY_NEW(B_BUTTON) || (tap && y >= 148 && x >= 130) || ((tap || load) && (!sHistory.count || failed)))
++    {
++        PlaySE(SE_SELECT);
++        wishes_history_close();
++        gTasks[taskId].tHistory = FALSE;
++        gTasks[taskId].tLoadFailed = FALSE;
++        Task_PrintMainMenuText(taskId);
++        Task_UpdateVisualSelection(taskId);
++        return;
++    }
++    if (!sHistory.count || failed)
++        return;
++    if (tap && x >= 16 && x < 224 && y >= 28 && y < 148)
++    {
++        next = old / AUTOSAVES_PER_PAGE * AUTOSAVES_PER_PAGE + (y - 28) / 24;
++        if (next >= sHistory.count) return;
++        load = TRUE;
++    }
++    else if (tap && x < 105 && y >= 148)
++        load = TRUE;
++    else if (old >= AUTOSAVES_PER_PAGE && (JOY_NEW(DPAD_LEFT) || (tap && y < 28 && x >= 150 && x < 193)))
++        next = max(0, old - AUTOSAVES_PER_PAGE);
++    else if (old < AUTOSAVES_PER_PAGE && sHistory.count > AUTOSAVES_PER_PAGE
++             && (JOY_NEW(DPAD_RIGHT) || (tap && y < 28 && x >= 193)))
++        next = min(sHistory.count - 1, old + AUTOSAVES_PER_PAGE);
++    else if (JOY_NEW(DPAD_UP) && old > 0)
++        next--;
++    else if (JOY_NEW(DPAD_DOWN) && old + 1 < sHistory.count)
++        next++;
++    if (next != old)
++    {
++        sHistory.cursor = next;
++        if (next / AUTOSAVES_PER_PAGE != old / AUTOSAVES_PER_PAGE)
++            DrawAutosaves(FALSE);
++        else
++            HighlightPanel(1 + next % AUTOSAVES_PER_PAGE);
++    }
++    if (load)
++    {
++        PlaySE(SE_SELECT);
++        BeginNormalPaletteFade(PALETTES_ALL, 0, 0, 16, RGB_BLACK);
++        gTasks[taskId].func = Task_ExecuteMainMenuSelection;
++    }
++}
++
+ static void Task_PrintMainMenuText(u8 taskId)
+ {
+     SetGpuReg(REG_OFFSET_WIN0H, 0);
+@@ -348,22 +529,30 @@
+     SetGpuReg(REG_OFFSET_BLDALPHA, BLDALPHA_BLEND(16, 7));
+     SetGpuReg(REG_OFFSET_BLDY, 0);
+     FillWindowPixelBuffer(MAIN_MENU_WINDOW_TEXT, PIXEL_FILL(0));
+-    switch (gTasks[taskId].tMenuType)
+-    {
+-    case MAIN_MENU_NEWGAME:
+-    default:
+-        LZ77UnCompVram(sMapMainMenuNewGame, (void *)BG_SCREEN_ADDR(29));
+-        PrintMainMenuItem(sText_NewGame, 24, 16, 0);
+-        PrintMainMenuItem(sText_Option, 24, 40, 0);
+-        break;
+-    case MAIN_MENU_CONTINUE:
+-        LZ77UnCompVram(sMapMainMenuContinue, (void *)BG_SCREEN_ADDR(29));
++    u16 *bg = (u16 *)BG_SCREEN_ADDR(29);
++    LZ77UnCompVram(sMapMainMenuContinue, bg);
++    memcpy(sHistory.panel, bg + 13 * 32, sizeof(sHistory.panel));
++    if (gTasks[taskId].tMenuType == MAIN_MENU_CONTINUE)
++    {
++        memcpy(bg + 8 * 32, bg + 11 * 32, 2 * 32 * sizeof(u16));
+         PrintMainMenuItem(sText_Continue, 24, 8, 0);
++        PrintContinueStats();
++        DrawPanel(10, 2);
++        DrawPanel(13, 3);
++        DrawPanel(16, 4);
++        PrintMainMenuItem(sText_Autosave, 24, 88, 0);
+         PrintMainMenuItem(sText_NewGame, 24, 112, 0);
+         PrintMainMenuItem(sText_Option, 24, 136, 0);
+-        PrintContinueStats();
+-        break;
+-    }
++    }
++    else
++    {
++        LZ77UnCompVram(sMapMainMenuNewGame, bg);
++        DrawPanel(7, 3);
++        PrintMainMenuItem(sText_NewGame, 24, 16, 0);
++        PrintMainMenuItem(sText_Autosave, 24, 40, 0);
++        PrintMainMenuItem(sText_Option, 24, 64, 0);
++    }
++    HighlightPanel(gTasks[taskId].tCursorPos + 1);
+     PutWindowTilemap(MAIN_MENU_WINDOW_TEXT);
+     CopyWindowToVram(MAIN_MENU_WINDOW_TEXT, COPYWIN_FULL);
+     gTasks[taskId].func = Task_WaitDma3AndFadeIn;
+@@ -402,27 +591,37 @@
+     u8 menuAction;
+     if (!gPaletteFade.active)
+     {
+-        switch (gTasks[taskId].tMenuType)
++        if (gTasks[taskId].tHistory)
+         {
+-        default:
+-        case MAIN_MENU_NEWGAME:
+-            switch (gTasks[taskId].tCursorPos)
++            const struct SaveSector *image = wishes_history_entry(sHistory.indices[sHistory.cursor], NULL);
++            if (!WishesLoadCheckpoint(image))
+             {
+-            default:
+-            case 0: menuAction = ACTION_BW_NEWGAME; break;
+-            case 1: menuAction = ACTION_BW_OPTION;  break;
++                gTasks[taskId].tLoadFailed = TRUE;
++                DrawAutosaves(TRUE);
++                BeginNormalPaletteFade(PALETTES_ALL, 0, 16, 0, RGB_BLACK);
++                gTasks[taskId].func = Task_HandleAutosaves;
++                return;
+             }
+-            break;
+-        case MAIN_MENU_CONTINUE:
+-            switch (gTasks[taskId].tCursorPos)
+-            {
+-            default:
+-            case 0: menuAction = ACTION_BW_CONTINUE; break;
+-            case 1: menuAction = ACTION_BW_NEWGAME;  break;
+-            case 2: menuAction = ACTION_BW_OPTION;   break;
+-            }
+-            break;
++            SetPokemonCryStereo(gSaveBlock2Ptr->optionsSound);
++            wishes_trace("autosave loaded row=%u", (unsigned)sHistory.cursor);
++            menuAction = ACTION_BW_CONTINUE;
+         }
++        else if (gTasks[taskId].tCursorPos == 1)
++        {
++            DestroyAllMenuSprites();
++            ReadAutosaves();
++            gTasks[taskId].tHistory = TRUE;
++            DrawAutosaves(FALSE);
++            BeginNormalPaletteFade(PALETTES_ALL, 0, 16, 0, RGB_BLACK);
++            gTasks[taskId].func = Task_HandleAutosaves;
++            return;
++        }
++        else if (gTasks[taskId].tMenuType == MAIN_MENU_CONTINUE)
++            menuAction = gTasks[taskId].tCursorPos == 0 ? ACTION_BW_CONTINUE
++                       : gTasks[taskId].tCursorPos == 2 ? ACTION_BW_NEWGAME : ACTION_BW_OPTION;
++        else
++            menuAction = gTasks[taskId].tCursorPos == 0 ? ACTION_BW_NEWGAME : ACTION_BW_OPTION;
++        wishes_history_close();
+         switch (menuAction)
+         {
+         default:
+@@ -467,51 +666,32 @@
+ 
+ static void MoveWindowByMenuTypeAndCursorPos(u8 menuType, u8 cursorPos)
+ {
+-    LoadPalette(sPalMainMenuNoSel, 16, 96);
+-    switch (menuType)
+-    {
+-    default:
+-    case MAIN_MENU_NEWGAME:
+-        switch (cursorPos)
+-        {
+-        case 0:
+-        default:
+-            LoadPalette(sPalMainMenuSel, 16, 32);
+-            break;
+-        case 1:
+-            LoadPalette(sPalMainMenuSel, 32, 32);
+-            break;
+-        }
+-        break;
+-    case MAIN_MENU_CONTINUE:
+-        switch (cursorPos)
+-        {
+-        case 0:
+-        default:
+-            LoadPalette(sPalMainMenuSel, 16, 32);
+-            DestroyAllMenuSprites();
+-            LoadPlayerOverworldSprite(1);
+-            LoadPartyMonIcons(1);
+-            break;
+-        case 1:
+-            LoadPalette(sPalMainMenuSel, 32, 32);
+-            DestroyAllMenuSprites();
+-            LoadPlayerOverworldSprite(0);
+-            LoadPartyMonIcons(0);
+-            break;
+-        case 2:
+-            LoadPalette(sPalMainMenuSel, 48, 32);
+-            break;
+-        }
+-        break;
++    HighlightPanel(cursorPos + 1);
++    if (menuType == MAIN_MENU_CONTINUE)
++    {
++        DestroyAllMenuSprites();
++        LoadPlayerOverworldSprite(cursorPos == 0);
++        LoadPartyMonIcons(cursorPos == 0);
+     }
+ }
+ 
+ static bool8 HandleMenuInput(u8 taskId)
+ {
+-    u8 menuItemCount = (gTasks[taskId].tMenuType == MAIN_MENU_CONTINUE) ? 3 : 2;
+-
+-    if (JOY_NEW(A_BUTTON) || JOY_NEW(START_BUTTON))
++    bool8 saved = gTasks[taskId].tMenuType == MAIN_MENU_CONTINUE;
++    u8 menuItemCount = saved ? 4 : 3;
++    int x, y;
++    bool8 tap = WishesTakeMenuTap(&x, &y) && x >= 16 && x < 224;
++    if (tap)
++    {
++        if (saved && y >= 4 && y < 156)
++            gTasks[taskId].tCursorPos = y < 84 ? 0 : 1 + (y - 84) / 24;
++        else if (!saved && y >= 12 && y < 84)
++            gTasks[taskId].tCursorPos = (y - 12) / 24;
++        else
++            return FALSE;
++        HighlightPanel(gTasks[taskId].tCursorPos + 1);
++    }
++    if (tap || JOY_NEW(A_BUTTON) || JOY_NEW(START_BUTTON))
+     {
+         PlaySE(SE_SELECT);
+         BeginNormalPaletteFade(PALETTES_ALL, 0, 0, 16, RGB_BLACK);
+@@ -556,10 +736,10 @@
+     u16 i, count;
+ 
+     // player name
+-    PrintMainMenuItem(gSaveBlock2Ptr->playerName, 72, 40, 1);
++    PrintMainMenuItem(gSaveBlock2Ptr->playerName, 58, 23, 1);
+     // location
+     GetMapName(gStringVar4, Overworld_GetMapHeaderByGroupAndId(gSaveBlock1Ptr->location.mapGroup, gSaveBlock1Ptr->location.mapNum)->regionMapSectionId, 0);
+-    PrintMainMenuItem(gStringVar4, 128, 8, 0);
++    PrintLocation(gStringVar4, 118, 8, 98);
+     // badges
+     count = 0;
+     for (i = FLAG_BADGE01_GET; i <= FLAG_BADGE08_GET; i++)
+@@ -572,7 +752,7 @@
+         StringCopy(strbuf, sText_Badges);
+         ConvertIntToDecimalStringN(numbuf, count, STR_CONV_MODE_LEFT_ALIGN, 1);
+         StringAppend(strbuf, numbuf);
+-        PrintMainMenuItem(strbuf, 128, 24, 0);
++        PrintMainMenuItem(strbuf, 118, 23, 0);
+     }
+     // pokedex
+     if (FlagGet(FLAG_SYS_POKEDEX_GET) == TRUE)
+@@ -584,7 +764,7 @@
+             count = GetHoennPokedexCount(FLAG_GET_CAUGHT);
+         ConvertIntToDecimalStringN(numbuf, count, STR_CONV_MODE_LEFT_ALIGN, 3);
+         StringAppend(strbuf, numbuf);
+-        PrintMainMenuItem(strbuf, 128, 40, 0);
++        PrintMainMenuItem(strbuf, 118, 38, 0);
+     }
+     // play time
+     ptr = ConvertIntToDecimalStringN(numbuf, gSaveBlock2Ptr->playTimeHours, STR_CONV_MODE_LEFT_ALIGN, 3);
+@@ -592,11 +772,7 @@
+     ConvertIntToDecimalStringN(ptr, gSaveBlock2Ptr->playTimeMinutes, STR_CONV_MODE_LEADING_ZEROS, 2);
+     StringCopy(strbuf, sText_Time);
+     StringAppend(strbuf, numbuf);
+-    PrintMainMenuItem(strbuf, 128, 56, 0);
+-    // team label + sprites
+-    PrintMainMenuItem(sText_Team, 24, 56, 0);
+-    LoadPlayerOverworldSprite(1);
+-    LoadPartyMonIcons(1);
++    PrintMainMenuItem(strbuf, 58, 38, 0);
+ }
+ 
+ static void DestroyAllMenuSprites(void)
+@@ -609,7 +785,7 @@
+ static void LoadPlayerOverworldSprite(u8 anim)
+ {
+     u16 gfxId = GetPlayerAvatarGraphicsIdByStateIdAndGender(PLAYER_AVATAR_STATE_NORMAL, gSaveBlock2Ptr->playerGender);
+-    u8 spriteId = CreateObjectGraphicsSprite(gfxId, SpriteCallbackDummy, 40, 40, 0);
++    u8 spriteId = CreateObjectGraphicsSprite(gfxId, SpriteCallbackDummy, 38, 36, 0);
+ 
+     gSprites[spriteId].oam.priority = 0;
+     if (anim == 0)
+@@ -632,9 +808,9 @@
+         species = WotGetDisplaySpecies(&gPlayerParty[i]);
+         personality = GetMonData(&gPlayerParty[i], MON_DATA_PERSONALITY, NULL);
+         if (anim == 0)
+-            spriteId = CreateMonIcon(species, SpriteCallbackDummy, 32 * i + 40, 88, 0, personality);
++            spriteId = CreateMonIcon(species, SpriteCallbackDummy, 32 * i + 40, 65, 0, personality);
+         else
+-            spriteId = CreateMonIcon(species, SpriteCB_MonIcon, 32 * i + 40, 88, 0, personality);
++            spriteId = CreateMonIcon(species, SpriteCB_MonIcon, 32 * i + 40, 65, 0, personality);
+         StartSpriteAnim(&gSprites[spriteId], 0);
+         gSprites[spriteId].oam.priority = 0;
+     }
+@@ -657,5 +833,4 @@
+         color[2] = 2;
+     }
+     AddTextPrinterParameterized3(MAIN_MENU_WINDOW_TEXT, FONT_NORMAL, left, top + 1, color, TEXT_SKIP_DRAW, string);
+-    CopyWindowToVram(MAIN_MENU_WINDOW_TEXT, COPYWIN_GFX);
+-}
++}
 --- a/src/menu.c
 +++ b/src/menu.c
 @@ -1581,7 +1581,7 @@
@@ -1869,7 +2343,7 @@
  static bool8 SetupGraphics(void)
 --- a/src/save.c
 +++ b/src/save.c
-@@ -1095,3 +1095,54 @@
+@@ -1095,3 +1095,105 @@
      u32 size = SaveBlock3Size(sectorId);
      memcpy(sector->saveBlock3Chunk, (u8 *)&gSaveblock3 + (sectorId * SAVE_BLOCK_3_CHUNK_SIZE), size);
  }
@@ -1883,6 +2357,57 @@
 +extern bool32 wishes_capture_due(void);
 +extern void wishes_publish(const void *, int, int, int, int);
 +extern u8 *flash_image(void);
++// Checkpoints are written in sector order, with slot 1 empty. Check
++// every id before the normal save loader can use it as an array index.
++bool32 WishesCheckpointValid(const struct SaveSector *image)
++{
++    // Compiled map group lengths for this checkpoint layout, including
++    // the disabled groups. Guard both the preview and the field loader.
++    static const u8 groupSizes[] = {
++        122, 5, 6, 6, 7, 8, 9, 7, 7, 14, 8, 17, 10, 23, 13, 15,
++        15, 2, 2, 2, 3, 1, 1, 1, 108, 61, 89, 2, 1, 13, 1, 1,
++        3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
++        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
++        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 19, 1,
++    };
++    if (image == NULL || !gFlashMemoryPresent)
++        return FALSE;
++    for (unsigned i = 0; i < NUM_SECTORS_PER_SLOT; i++)
++    {
++        if (image[i].id != i || image[i].signature != SECTOR_SIGNATURE
++         || image[i].counter != 2
++         || image[i].checksum != CalculateChecksum((void *)image[i].data, sSaveSlotLayout[i].size)
++         || image[i + NUM_SECTORS_PER_SLOT].signature == SECTOR_SIGNATURE)
++            return FALSE;
++    }
++    struct WarpData warp;
++    memcpy(&warp, image[SECTOR_ID_SAVEBLOCK1_START].data + offsetof(struct SaveBlock1, location), sizeof(warp));
++    return (unsigned)warp.mapGroup < ARRAY_COUNT(groupSizes)
++        && (unsigned)warp.mapNum < groupSizes[warp.mapGroup]
++        && image[SECTOR_ID_SAVEBLOCK1_START].data[offsetof(struct SaveBlock1, playerPartyCount)] <= PARTY_SIZE;
++}
++
++// Use the regular loader for party, objects, storage and SaveBlock3. Keep
++// the manual cartridge and its write counters intact until the player saves.
++bool32 WishesLoadCheckpoint(const struct SaveSector *image)
++{
++    static struct SaveSector manual[SECTORS_COUNT];
++    u8 *flash = flash_image();
++    if (!WishesCheckpointValid(image))
++        return FALSE;
++    u32 counter = gSaveCounter;
++    u16 sector = gLastWrittenSector;
++    memcpy(manual, flash, sizeof(manual));
++    memcpy(flash, image, sizeof(manual));
++    u8 status = LoadGameSave(SAVE_NORMAL);
++    memcpy(flash, manual, sizeof(manual));
++    if (status != SAVE_STATUS_OK)
++        LoadGameSave(SAVE_NORMAL);
++    gSaveCounter = counter;
++    gLastWrittenSector = sector;
++    return status == SAVE_STATUS_OK;
++}
++
 +void WishesSafePoint(void)
 +{
 +    static unsigned stable;
@@ -2027,6 +2552,18 @@
  }
  
  bool8 FuncIsActiveTask(TaskFunc func)
+--- a/src/title_screen.c
++++ b/src/title_screen.c
+@@ -921,7 +921,8 @@
+ // Show Rayquaza silhouette and process main title screen input
+ static void Task_TitleScreenPhase3(u8 taskId)
+ {
+-    if (JOY_NEW(A_BUTTON) || JOY_NEW(START_BUTTON))
++    extern int WishesTakeMenuTap(int *, int *);
++    if (JOY_NEW(A_BUTTON) || JOY_NEW(START_BUTTON) || WishesTakeMenuTap(NULL, NULL))
+     {
+         FadeOutBGM(4);
+         BeginNormalPaletteFade(PALETTES_ALL, 0, 0, 16, RGB_BLACK); // WoT: to black, like the title
 --- a/src/trainer_card.c
 +++ b/src/trainer_card.c
 @@ -360,6 +360,11 @@

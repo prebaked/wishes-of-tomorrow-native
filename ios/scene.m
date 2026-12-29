@@ -11,7 +11,7 @@ static void traceBegin(void) {
         }];
     });
 }
-extern void wishes_choose(UIWindow *,void (^)(void));
+extern void wishes_history_init(void);
 extern void wishes_flush_history(void);
 static UIWindow *gameWindow;
 UIWindow *WishesGameWindow(void) { return gameWindow; }
@@ -39,10 +39,9 @@ UIWindow *WishesGameWindow(void) { return gameWindow; }
     wishes_trace("active");
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        wishes_choose(gameWindow, ^{
+        wishes_history_init();
         [UIApplication.sharedApplication.delegate performSelector:@selector(postFinishLaunch)
                                                       withObject:nil afterDelay:0];
-        });
     });
 }
 @end
