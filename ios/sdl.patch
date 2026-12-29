@@ -1,0 +1,42 @@
+--- a/src/video/uikit/SDL_uikitappdelegate.m
++++ b/src/video/uikit/SDL_uikitappdelegate.m
+@@ -414,7 +414,7 @@
+ {
+     NSBundle *bundle = [NSBundle mainBundle];
+ 
+-#ifdef SDL_IPHONE_LAUNCHSCREEN
++#if 0
+     /* The normal launch screen is displayed until didFinishLaunching returns,
+      * but SDL_main is called after that happens and there may be a noticeable
+      * delay between the start of SDL_main and when the first real frame is
+@@ -470,7 +470,7 @@
+                         SDL_IdleTimerDisabledChanged, NULL);
+ 
+     SDL_SetMainReady();
+-    [self performSelector:@selector(postFinishLaunch) withObject:nil afterDelay:0.0];
++    /* WishesScene schedules postFinishLaunch once its window is active. */
+ 
+     return YES;
+ }
+--- a/src/video/uikit/SDL_uikitwindow.m
++++ b/src/video/uikit/SDL_uikitwindow.m
+@@ -207,13 +207,12 @@
+ 
+         /* ignore the size user requested, and make a fullscreen window */
+         /* !!! FIXME: can we have a smaller view? */
+-        uiwindow = [[SDL_uikitwindow alloc] initWithFrame:data.uiscreen.bounds];
+-
+-        /* put the window on an external display if appropriate. */
+-        if (data.uiscreen != [UIScreen mainScreen]) {
+-            [uiwindow setScreen:data.uiscreen];
+-        }
+-
++        /* Reuse the actual scene window, including on displays whose
++         * coordinates differ from UIScreen.mainScreen. */
++        extern UIWindow *WishesGameWindow(void);
++        uiwindow = WishesGameWindow();
++        if (!uiwindow) return SDL_SetError("No active Wishes scene");
++        
+         if (SetupWindowData(_this, window, uiwindow, SDL_TRUE) < 0) {
+             return -1;
+         }

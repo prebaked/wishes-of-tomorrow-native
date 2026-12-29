@@ -1,0 +1,1 @@
+bash link.sh -Wl,-no_fixup_chains ../sdlbuild/Release-iphoneos/libSDL2.a -framework MetalKit -framework CoreText -framework UniformTypeIdentifiers -framework CoreServices -framework Security -framework CoreAudioKit -framework CoreImage
