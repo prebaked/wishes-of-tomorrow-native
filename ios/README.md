@@ -1,4 +1,4 @@
-# iOS development overlay · build 14
+# iOS development overlay · build 17
 
 The pre-change source is on ios/xd-build11-snapshot. This snapshot targets the assembly at cb7845f. The root build describes the pinned dependencies. The artwork, generated assets, game, SDL, signatures, device configuration and profiles stay local. The upstream licenses and credits in the root README apply.
 
@@ -19,6 +19,14 @@ For isolated ARM64 Mac replays install a native SDL2 dylib in game/build and run
 ## Starting the game
 
 Wishes opens on the game title screen. Press Start or tap to reach the main menu. **Continue** opens your manual save. **Load Autosave** shows up to ten checkpoints, newest first, with the location and local time of each save. Use Up and Down to select, Left and Right to switch pages, A to load or B to go back. You can also tap an entry. Selecting a checkpoint returns directly to the field. A later in-game save commits the restored progress to your manual save.
+
+### Build 17 validation
+
+The native build now preserves pointer width through shop fades, doors, dynamic menus and activity transitions. It initializes temporary objects before party poses, lets the frame driver advance graphics in DexNav and wireless lobbies, and keeps PC and Game Corner sprite callbacks from accessing released state. The PC handles empty slots and an empty cursor. Battle facilities check that their required data exists before starting a challenge or restoring the team.
+
+The isolated ARM64 tests reached postgame after 58 story battles. Short direct-entry tests exercised 604 map IDs, including map templates and rooms with automatic exits. Separate wild battles selected 850 ordinary move IDs against one test opponent. These are bounded tests. They do not cover every combination of abilities, targets, terrain, or story flags. No multiplayer session was tested.
+
+After running the host build, run `python3 tests/field.py /path/to/disposable-profile` with a directory containing a native manual save and clock from an early game with three healthy party members, DexNav first in the menu, and an empty Box 1. The test uses private copies. It checks shopping, a party pose, DexNav, PC cursor movement and a deposit and withdrawal. The original files stay in place.
 
 ### Build 14 validation
 

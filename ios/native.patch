@@ -99,6 +99,20 @@
  
  #define PACK(data, shift, mask)   ( ((data) << (shift)) & (mask) )
  #define UNPACK(data, shift, mask) ( ((data) & (mask)) >> (shift) )
+--- a/include/item_menu_icons.h
++++ b/include/item_menu_icons.h
+@@ -18,10 +18,7 @@
+ void SetItemMenuSwapLineInvisibility(bool8 invisible);
+ void UpdateItemMenuSwapLinePos(u8 y);
+ 
+-// Note: Because of removing gDecompressionBuffer and allowing to create more than one berry sprite at a time, the memory for gfx is allocated dynamically.
+-// For CreateBerryTagSprite and CreateSpinningBerrySprite, the allocated ptr is stored in two last data fields(data[6], data[7]), so make sure to NOT put anything in there!
+-// The corresponding code has already been edited in berry_tag_screen.c and berry_blender.c
+-#define BERRY_ICON_GFX_PTR_DATA_ID 6
++// The sprite owns its dynamic image data until DestroyBerryIconSprite.
+ u32 CreateBerryTagSprite(u32 id, s32 x, s32 y);
+ u32 CreateSpinningBerrySprite(u32 berryId, s32 x, s32 y, bool32 startAffine);
+ // Needs to always call either of these after creating a Berry Icon sprite, because it frees allocated memory!
 --- a/include/scanline_effect.h
 +++ b/include/scanline_effect.h
 @@ -5,14 +5,14 @@
@@ -846,6 +860,28 @@
 +bool wishes_controller_event(const SDL_Event *e);
 +void wishes_shortcut(enum WishesShortcut action);
 +void wishes_banner(const char *label);
+--- a/src/apprentice.c
++++ b/src/apprentice.c
+@@ -1269,7 +1269,6 @@
+ {
+     if (JOY_NEW(A_BUTTON) || JOY_NEW(B_BUTTON))
+     {
+-        gApprenticeFunc = (void *)(u32)(((u16)gTasks[taskId].data[0] | (gTasks[taskId].data[1] << 16)));
+         gApprenticeFunc();
+         DestroyTask(taskId);
+     }
+@@ -1277,9 +1276,8 @@
+ 
+ static void ExecuteFuncAfterButtonPress(void (*func)(void))
+ {
+-    u8 taskId = CreateTask(Task_ExecuteFuncAfterButtonPress, 1);
+-    gTasks[taskId].data[0] = (u32)(func);
+-    gTasks[taskId].data[1] = (u32)(func) >> 16;
++    gApprenticeFunc = func;
++    CreateTask(Task_ExecuteFuncAfterButtonPress, 1);
+ }
+ 
+ static void UNUSED ExecuteFollowupFuncAfterButtonPress(TaskFunc task)
 --- a/src/battle_anim.c
 +++ b/src/battle_anim.c
 @@ -661,7 +661,7 @@
@@ -992,6 +1028,225 @@
  
  static void SpriteCB_FreePlayerSpriteLoadMonSprite(struct Sprite *sprite)
  {
+--- a/src/battle_factory_screen.c
++++ b/src/battle_factory_screen.c
+@@ -2413,12 +2413,10 @@
+ 
+ #define tSaidYes           data[1]
+ #define tFollowUpTaskState data[5]
+-#define tFollowUpTaskPtrHi data[6]
+-#define tFollowUpTaskPtrLo data[7]
++static TaskFunc sSwapNextTask[NUM_TASKS];
+ 
+ static void Swap_Task_HandleYesNo(u8 taskId)
+ {
+-    u16 loPtr, hiPtr;
+ 
+     if (sFactorySwapScreen->monPicAnimating == TRUE)
+         return;
+@@ -2437,18 +2435,14 @@
+             {
+                 // Selected Yes
+                 gTasks[taskId].tSaidYes = TRUE;
+-                hiPtr = gTasks[taskId].tFollowUpTaskPtrHi;
+-                loPtr = gTasks[taskId].tFollowUpTaskPtrLo;
+-                gTasks[taskId].func = (void *)((hiPtr << 16) | loPtr);
++                gTasks[taskId].func = sSwapNextTask[taskId];
+             }
+             else
+             {
+                 // Selected No
+                 gTasks[taskId].tSaidYes = FALSE;
+                 Swap_ErasePopupMenu(SWAP_WIN_YES_NO);
+-                hiPtr = gTasks[taskId].tFollowUpTaskPtrHi;
+-                loPtr = gTasks[taskId].tFollowUpTaskPtrLo;
+-                gTasks[taskId].func = (void *)((hiPtr << 16) | loPtr);
++                gTasks[taskId].func = sSwapNextTask[taskId];
+             }
+         }
+         else if (JOY_NEW(B_BUTTON))
+@@ -2456,9 +2450,7 @@
+             PlaySE(SE_SELECT);
+             gTasks[taskId].tSaidYes = FALSE;
+             Swap_ErasePopupMenu(SWAP_WIN_YES_NO);
+-            hiPtr = gTasks[taskId].tFollowUpTaskPtrHi;
+-            loPtr = gTasks[taskId].tFollowUpTaskPtrLo;
+-            gTasks[taskId].func = (void *)((hiPtr << 16) | loPtr);
++            gTasks[taskId].func = sSwapNextTask[taskId];
+         }
+         else if (JOY_REPEAT(DPAD_UP))
+         {
+@@ -2484,8 +2476,7 @@
+     else
+     {
+         gTasks[taskId].tState = 0;
+-        gTasks[taskId].tFollowUpTaskPtrHi = (u32)(Swap_Task_HandleChooseMons) >> 16;
+-        gTasks[taskId].tFollowUpTaskPtrLo = (u32)(Swap_Task_HandleChooseMons);
++        sSwapNextTask[taskId] = Swap_Task_HandleChooseMons;
+         gTasks[taskId].tFollowUpTaskState = STATE_CHOOSE_MONS_HANDLE_INPUT;
+         gTasks[taskId].func = Swap_Task_ScreenInfoTransitionIn;
+     }
+@@ -2498,8 +2489,7 @@
+         Swap_PrintOnInfoWindow(gText_QuitSwapping);
+         sFactorySwapScreen->monSwapped = FALSE;
+         gTasks[taskId].tState = STATE_YESNO_SHOW;
+-        gTasks[taskId].tFollowUpTaskPtrHi = (u32)(Swap_HandleQuitSwappingResponse) >> 16;
+-        gTasks[taskId].tFollowUpTaskPtrLo = (u32)(Swap_HandleQuitSwappingResponse);
++        sSwapNextTask[taskId] = Swap_HandleQuitSwappingResponse;
+         gTasks[taskId].func = Swap_Task_HandleYesNo;
+     }
+ }
+@@ -2515,8 +2505,7 @@
+     else
+     {
+         gTasks[taskId].tState = 0;
+-        gTasks[taskId].tFollowUpTaskPtrHi = (u32)(Swap_Task_HandleChooseMons) >> 16;
+-        gTasks[taskId].tFollowUpTaskPtrLo = (u32)(Swap_Task_HandleChooseMons);
++        sSwapNextTask[taskId] = Swap_Task_HandleChooseMons;
+         gTasks[taskId].tFollowUpTaskState = STATE_CHOOSE_MONS_HANDLE_INPUT;
+         gTasks[taskId].func = Swap_Task_ScreenInfoTransitionIn;
+     }
+@@ -2530,8 +2519,7 @@
+         Swap_PrintOnInfoWindow(gText_AcceptThisPkmn);
+         sFactorySwapScreen->monSwapped = TRUE;
+         gTasks[taskId].tState = STATE_YESNO_SHOW;
+-        gTasks[taskId].tFollowUpTaskPtrHi = (u32)(Swap_HandleAcceptMonResponse) >> 16;
+-        gTasks[taskId].tFollowUpTaskPtrLo = (u32)(Swap_HandleAcceptMonResponse);
++        sSwapNextTask[taskId] = Swap_HandleAcceptMonResponse;
+         gTasks[taskId].func = Swap_Task_HandleYesNo;
+     }
+ }
+@@ -2566,8 +2554,7 @@
+                 CloseMonPic(sFactorySwapScreen->monPic, &sFactorySwapScreen->monPicAnimating, TRUE);
+                 Swap_ErasePopupMenu(SWAP_WIN_OPTIONS);
+                 gTasks[taskId].tState = 0;
+-                gTasks[taskId].tFollowUpTaskPtrHi = (u32)(Swap_Task_HandleChooseMons) >> 16;
+-                gTasks[taskId].tFollowUpTaskPtrLo = (u32)(Swap_Task_HandleChooseMons);
++                sSwapNextTask[taskId] = Swap_Task_HandleChooseMons;
+                 gTasks[taskId].tFollowUpTaskState = STATE_CHOOSE_MONS_HANDLE_INPUT;
+                 gTasks[taskId].func = Swap_Task_ScreenInfoTransitionIn;
+             }
+@@ -2613,8 +2600,7 @@
+             sFactorySwapScreen->fadeSpeciesNameActive = FALSE;
+             Swap_PrintMonSpeciesAtFade();
+             Swap_EraseSpeciesWindow();
+-            gTasks[taskId].tFollowUpTaskPtrHi = (u32)(Swap_AskQuitSwapping) >> 16;
+-            gTasks[taskId].tFollowUpTaskPtrLo = (u32)(Swap_AskQuitSwapping);
++            sSwapNextTask[taskId] = Swap_AskQuitSwapping;
+             gTasks[taskId].tState = 0;
+             gTasks[taskId].tFollowUpTaskState = 0;
+             gTasks[taskId].func = Swap_Task_ScreenInfoTransitionOut;
+@@ -2955,7 +2941,6 @@
+ static void Swap_Task_ScreenInfoTransitionOut(u8 taskId)
+ {
+     u8 slideTaskId;
+-    u16 hiPtr, loPtr;
+ 
+     switch (gTasks[taskId].tState)
+     {
+@@ -3026,9 +3011,7 @@
+          && gTasks[taskId].tSlideFinishedCancel == TRUE)
+         {
+             gTasks[taskId].tState = gTasks[taskId].tFollowUpTaskState;
+-            hiPtr = gTasks[taskId].tFollowUpTaskPtrHi;
+-            loPtr = gTasks[taskId].tFollowUpTaskPtrLo;
+-            gTasks[taskId].func = (void *)((hiPtr << 16) | (loPtr));
++            gTasks[taskId].func = sSwapNextTask[taskId];
+         }
+         break;
+     }
+@@ -3038,7 +3021,6 @@
+ static void Swap_Task_ScreenInfoTransitionIn(u8 taskId)
+ {
+     u8 slideTaskId;
+-    u16 hiPtr, loPtr;
+     if (sFactorySwapScreen->monPicAnimating == TRUE)
+         return;
+ 
+@@ -3133,9 +3115,7 @@
+         Swap_EraseSpeciesAtFadeWindow();
+         sFactorySwapScreen->fadeSpeciesNameActive = TRUE;
+         gTasks[taskId].tState = gTasks[taskId].tFollowUpTaskState;
+-        hiPtr = gTasks[taskId].tFollowUpTaskPtrHi;
+-        loPtr = gTasks[taskId].tFollowUpTaskPtrLo;
+-        gTasks[taskId].func = (void *)((hiPtr << 16) | (loPtr));
++        gTasks[taskId].func = sSwapNextTask[taskId];
+         break;
+     }
+ }
+@@ -3197,8 +3177,7 @@
+         break;
+     case 4:
+         gTasks[taskId].tState = 0;
+-        gTasks[taskId].tFollowUpTaskPtrHi = (u32)(Swap_Task_HandleChooseMons) >> 16;
+-        gTasks[taskId].tFollowUpTaskPtrLo = (u32)(Swap_Task_HandleChooseMons);
++        sSwapNextTask[taskId] = Swap_Task_HandleChooseMons;
+         gTasks[taskId].tFollowUpTaskState = STATE_CHOOSE_MONS_HANDLE_INPUT;
+         gTasks[taskId].func = Swap_Task_ScreenInfoTransitionIn;
+         break;
+@@ -3960,8 +3939,7 @@
+     CloseMonPic(sFactorySwapScreen->monPic, &sFactorySwapScreen->monPicAnimating, TRUE);
+     Swap_ErasePopupMenu(SWAP_WIN_OPTIONS);
+     gTasks[taskId].tState = 0;
+-    gTasks[taskId].tFollowUpTaskPtrHi = (u32)(Swap_Task_HandleChooseMons) >> 16;
+-    gTasks[taskId].tFollowUpTaskPtrLo = (u32)(Swap_Task_HandleChooseMons);
++    sSwapNextTask[taskId] = Swap_Task_HandleChooseMons;
+     gTasks[taskId].tFollowUpTaskState = STATE_CHOOSE_MONS_HANDLE_INPUT;
+     gTasks[taskId].func = Swap_Task_ScreenInfoTransitionIn;
+ }
+@@ -3974,8 +3952,7 @@
+ 
+ static void Swap_ActionCancel(u8 taskId)
+ {
+-    gTasks[taskId].tFollowUpTaskPtrHi = (u32)(Swap_AskQuitSwapping) >> 16;
+-    gTasks[taskId].tFollowUpTaskPtrLo = (u32)(Swap_AskQuitSwapping);
++    sSwapNextTask[taskId] = Swap_AskQuitSwapping;
+     gTasks[taskId].tState = 0;
+     gTasks[taskId].tFollowUpTaskState = 0;
+     gTasks[taskId].func = Swap_Task_ScreenInfoTransitionOut;
+@@ -3983,8 +3960,7 @@
+ 
+ static void Swap_ActionPkmnForSwap(u8 taskId)
+ {
+-    gTasks[taskId].tFollowUpTaskPtrHi = (u32)(Swap_Task_SwitchPartyScreen) >> 16;
+-    gTasks[taskId].tFollowUpTaskPtrLo = (u32)(Swap_Task_SwitchPartyScreen);
++    sSwapNextTask[taskId] = Swap_Task_SwitchPartyScreen;
+     gTasks[taskId].tFollowUpTaskState = 0;
+     gTasks[taskId].tState = 0;
+     gTasks[taskId].func = Swap_Task_ScreenInfoTransitionOut;
+@@ -3994,8 +3970,7 @@
+ {
+     if (!sFactorySwapScreen->inEnemyScreen)
+     {
+-        gTasks[taskId].tFollowUpTaskPtrHi = (u32)(Swap_Task_HandleMenu) >> 16;
+-        gTasks[taskId].tFollowUpTaskPtrLo = (u32)(Swap_Task_HandleMenu);
++        sSwapNextTask[taskId] = Swap_Task_HandleMenu;
+         gTasks[taskId].tFollowUpTaskState = STATE_MENU_INIT;
+     }
+     else if (Swap_AlreadyHasSameSpecies(sFactorySwapScreen->cursorPos) == TRUE)
+@@ -4008,8 +3983,7 @@
+     }
+     else
+     {
+-        gTasks[taskId].tFollowUpTaskPtrHi = (u32)(Swap_AskAcceptMon) >> 16;
+-        gTasks[taskId].tFollowUpTaskPtrLo = (u32)(Swap_AskAcceptMon);
++        sSwapNextTask[taskId] = Swap_AskAcceptMon;
+         gTasks[taskId].tFollowUpTaskState = 0;
+     }
+     gTasks[taskId].tState = 0;
+--- a/src/battle_gimmick.c
++++ b/src/battle_gimmick.c
+@@ -60,6 +60,10 @@
+ // Returns a battler's active gimmick, if any.
+ enum Gimmick GetActiveGimmick(enum BattlerId battler)
+ {
++    // Party previews can evaluate type effectiveness outside a battle.
++    if (gBattleStruct == NULL || (unsigned)battler >= MAX_BATTLERS_COUNT
++        || gBattlerPartyIndexes[battler] >= PARTY_SIZE)
++        return GIMMICK_NONE;
+     return gBattleStruct->gimmick.activeGimmick[GetBattlerSide(battler)][gBattlerPartyIndexes[battler]];
+ }
+ 
 --- a/src/battle_interface.c
 +++ b/src/battle_interface.c
 @@ -2611,6 +2611,7 @@
@@ -1022,6 +1277,65 @@
  }
  
  void UpdateAbilityPopup(enum BattlerId battler)
+--- a/src/battle_pike.c
++++ b/src/battle_pike.c
+@@ -563,6 +563,13 @@
+     objGfx1 = 0;
+     objGfx2 = 0;
+ 
++    // Trainer selection uses the previous room as a zero-based index.
++    // A missing challenge has no previous room or opponent to restore.
++    if ((sRoomType == PIKE_ROOM_SINGLE_BATTLE || sRoomType == PIKE_ROOM_HARD_BATTLE
++         || sRoomType == PIKE_ROOM_DOUBLE_BATTLE)
++        && (gSaveBlock2Ptr->frontier.curChallengeBattleNum == 0
++            || gSaveBlock2Ptr->frontier.curChallengeBattleNum > NUM_PIKE_ROOMS))
++        sRoomType = PIKE_ROOM_NPC;
+     switch (sRoomType)
+     {
+     case PIKE_ROOM_SINGLE_BATTLE:
+@@ -1447,7 +1454,7 @@
+ 
+     TRAINER_BATTLE_PARAM.opponentB = trainerId;
+     SetBattleFacilityTrainerGfxId(TRAINER_BATTLE_PARAM.opponentB, 1);
+-    if (gSaveBlock2Ptr->frontier.curChallengeBattleNum < NUM_PIKE_ROOMS)
++    if (gSaveBlock2Ptr->frontier.curChallengeBattleNum >= 2 && gSaveBlock2Ptr->frontier.curChallengeBattleNum < NUM_PIKE_ROOMS)
+         gSaveBlock2Ptr->frontier.trainerIds[gSaveBlock2Ptr->frontier.curChallengeBattleNum - 2] = TRAINER_BATTLE_PARAM.opponentB;
+ }
+ 
+@@ -1587,6 +1594,8 @@
+ 
+     for (i = 0; i < FRONTIER_PARTY_SIZE; i++)
+     {
++        if (gSaveBlock2Ptr->frontier.selectedPartyMons[i] == 0 || gSaveBlock2Ptr->frontier.selectedPartyMons[i] > PARTY_SIZE)
++            continue;
+         int heldItem = GetMonData(GetSavedPlayerPartyMon(gSaveBlock2Ptr->frontier.selectedPartyMons[i] - 1),
+                                   MON_DATA_HELD_ITEM);
+         gSaveBlock2Ptr->frontier.pikeHeldItemsBackup[i] = heldItem;
+@@ -1599,6 +1608,8 @@
+ 
+     for (i = 0; i < FRONTIER_PARTY_SIZE; i++)
+     {
++        if (gSaveBlock2Ptr->frontier.selectedPartyMons[i] == 0 || gSaveBlock2Ptr->frontier.selectedPartyMons[i] > PARTY_SIZE)
++            continue;
+         SetMonData(&gPlayerParty[gSaveBlock2Ptr->frontier.selectedPartyMons[i] - 1],
+                    MON_DATA_HELD_ITEM,
+                    &gSaveBlock2Ptr->frontier.pikeHeldItemsBackup[i]);
+--- a/src/battle_pyramid.c
++++ b/src/battle_pyramid.c
+@@ -1216,6 +1216,13 @@
+ {
+     int i, j, k, l;
+ 
++    // A restored map may have no registered team. Never index before
++    // the saved party or commit a partial restore in that case.
++    for (i = 0; i < FRONTIER_PARTY_SIZE; i++)
++        if (!gSaveBlock2Ptr->frontier.selectedPartyMons[i]
++            || gSaveBlock2Ptr->frontier.selectedPartyMons[i] > PARTY_SIZE)
++            return;
++
+     for (i = 0; i < FRONTIER_PARTY_SIZE; i++)
+     {
+         int partyIndex = gSaveBlock2Ptr->frontier.selectedPartyMons[i] - 1;
 --- a/src/battle_script_commands.c
 +++ b/src/battle_script_commands.c
 @@ -4788,6 +4788,13 @@
@@ -1061,6 +1375,26 @@
  void TrainerBattleLoadArgs(const u8 *data)
  {
      InitTrainerBattleParameter();
+--- a/src/battle_special.c
++++ b/src/battle_special.c
+@@ -126,6 +126,17 @@
+ 
+ void SetEReaderTrainerGfxId(void)
+ {
++    // The basement starts a battle automatically unless VAR_TEMP_1
++    // is set. An absent or invalid event card has no trainer to load.
++    u16 result = gSpecialVar_Result;
++    ValidateEReaderTrainer();
++    bool8 absent = gSpecialVar_Result;
++    gSpecialVar_Result = result;
++    if (absent)
++    {
++        VarSet(VAR_TEMP_1, 1);
++        return;
++    }
+     SetBattleFacilityTrainerGfxId(TRAINER_EREADER, 0);
+ }
+ 
 --- a/src/battle_util.c
 +++ b/src/battle_util.c
 @@ -6524,7 +6524,8 @@
@@ -1081,6 +1415,50 @@
      if (gBattleStruct->illusion[battler].state == ILLUSION_NOT_SET)
          SetIllusionMon(GetBattlerMon(battler), battler);
      if (gBattleStruct->illusion[battler].state != ILLUSION_ON)
+--- a/src/berry_tag_screen.c
++++ b/src/berry_tag_screen.c
+@@ -691,7 +691,8 @@
+     else
+         y = tBerryY;
+ 
+-    gSprites[sBerryTag->berrySpriteId].y2 = y;
++    if (sBerryTag->berrySpriteId < MAX_SPRITES)
++        gSprites[sBerryTag->berrySpriteId].y2 = y;
+     for (i = 0; i < FLAVOR_COUNT; i++)
+         gSprites[sBerryTag->flavorCircleIds[i]].y2 = y;
+ 
+--- a/src/dexnav.c
++++ b/src/dexnav.c
+@@ -2339,7 +2339,9 @@
+ 
+ static void DexNav_RunSetup(void)
+ {
+-    while (!DexNav_DoGfxSetup()) {}
++    // The native driver drains pending tile uploads at the frame boundary.
++    // A busy loop here prevents the next frame from ever running.
++    DexNav_DoGfxSetup();
+ }
+ 
+ // Entry point for the dexnav GUI
+--- a/src/diploma.c
++++ b/src/diploma.c
+@@ -1,4 +1,5 @@
+ #include "global.h"
++#include "dma3.h"
+ #include "diploma.h"
+ #include "palette.h"
+ #include "main.h"
+@@ -78,8 +79,9 @@
+     InitDiplomaWindow();
+     ResetTempTileDataBuffers();
+     DecompressAndCopyTileDataToVram(1, &sDiplomaTiles, 0, 0, 0);
++    // Native DMA runs synchronously instead of on a hardware interrupt.
+     while (FreeTempTileDataBuffersIfPossible())
+-        ;
++        ProcessDma3Requests();
+     DecompressDataWithHeaderWram(sDiplomaTilemap, sDiplomaTilemapPtr);
+     CopyBgTilemapBufferToVram(1);
+     DisplayDiplomaText();
 --- a/src/easy_chat.c
 +++ b/src/easy_chat.c
 @@ -1344,7 +1344,7 @@
@@ -1145,6 +1523,48 @@
  }
  
  u16 VarGet(u16 id)
+--- a/src/event_object_movement.c
++++ b/src/event_object_movement.c
+@@ -2100,7 +2100,9 @@
+ 
+ u8 SpawnSpecialObjectEventParameterized(u16 graphicsId, u8 movementBehavior, u8 localId, s16 x, s16 y, u8 elevation)
+ {
+-    struct ObjectEventTemplate objectEventTemplate;
++    // Temporary objects such as team members have no map script.
++    // The overworld checks that pointer for special encounter attributes.
++    struct ObjectEventTemplate objectEventTemplate = {0};
+ 
+     x -= MAP_OFFSET;
+     y -= MAP_OFFSET;
+@@ -11809,7 +11811,7 @@
+     u8 taskId = CreateTask(ApplyLevitateMovement, 0xFF);
+     struct Task *task = &gTasks[taskId];
+ 
+-    StoreWordInTwoHalfwords((u16*) &task->data[0], (u32)objectEvent);
++    task->data[0] = objectEvent - gObjectEvents;
+     objectEvent->warpArrowSpriteId = taskId;
+     task->data[3] = 0xFFFF;
+ }
+@@ -11820,7 +11822,7 @@
+     struct Sprite *sprite;
+     struct Task *task = &gTasks[taskId];
+ 
+-    LoadWordFromTwoHalfwords((u16*) &task->data[0], (u32 *)&objectEvent); // load the map object pointer.
++    objectEvent = &gObjectEvents[task->data[0]];
+     sprite = &gSprites[objectEvent->spriteId];
+ 
+     if (!(task->data[2] & 3))
+@@ -11834,10 +11836,6 @@
+ 
+ static void DestroyLevitateMovementTask(u8 taskId)
+ {
+-    struct ObjectEvent *objectEvent;
+-    struct Task *task = &gTasks[taskId];
+-
+-    LoadWordFromTwoHalfwords((u16*) &task->data[0], (u32 *)&objectEvent); // unused objectEvent
+     DestroyTask(taskId);
+ }
+ 
 --- a/src/field_camera.c
 +++ b/src/field_camera.c
 @@ -687,7 +687,7 @@
@@ -1156,6 +1576,58 @@
          return 0;
      *x = presentedCameraX;
      *y = presentedCameraY;
+--- a/src/field_door.c
++++ b/src/field_door.c
+@@ -563,10 +563,9 @@
+     }
+ }
+ 
+-#define tFramesHi data[0]
+-#define tFramesLo data[1]
+-#define tGfxHi data[2]
+-#define tGfxLo data[3]
++// StartDoorAnimationTask permits a single active door.
++static const struct DoorAnimFrame *sDoorFrames;
++static const struct DoorGraphics *sDoorGraphicsActive;
+ #define tFrameId data[4]
+ #define tCounter data[5]
+ #define tX data[6]
+@@ -574,7 +573,7 @@
+ 
+ // Draws a single frame of the door animation, or skips drawing to wait between frames.
+ // Returns FALSE when the final frame has been reached
+-static bool32 AnimateDoorFrame(struct DoorGraphics *gfx, struct DoorAnimFrame *frames, s16 *data)
++static bool32 AnimateDoorFrame(const struct DoorGraphics *gfx, const struct DoorAnimFrame *frames, s16 *data)
+ {
+     if (tCounter == 0)
+         DrawDoor(gfx, &frames[tFrameId], tX, tY);
+@@ -594,11 +593,7 @@
+ 
+ static void Task_AnimateDoor(u8 taskId)
+ {
+-    u16 *data = (u16*) gTasks[taskId].data;
+-    struct DoorAnimFrame *frames = (struct DoorAnimFrame *)(tFramesHi << 16 | tFramesLo);
+-    struct DoorGraphics *gfx = (struct DoorGraphics *)(tGfxHi << 16 | tGfxLo);
+-
+-    if (AnimateDoorFrame(gfx, frames, gTasks[taskId].data) == FALSE)
++    if (!AnimateDoorFrame(sDoorGraphicsActive, sDoorFrames, gTasks[taskId].data))
+         DestroyTask(taskId);
+ }
+ 
+@@ -634,11 +629,8 @@
+         tX = x;
+         tY = y;
+ 
+-        tFramesLo = (u32)frames;
+-        tFramesHi = (u32)frames >> 16;
+-
+-        tGfxLo = (u32)gfx;
+-        tGfxHi = (u32)gfx >> 16;
++        sDoorFrames = frames;
++        sDoorGraphicsActive = gfx;
+ 
+         return taskId;
+     }
 --- a/src/field_effect.c
 +++ b/src/field_effect.c
 @@ -852,7 +852,7 @@
@@ -1193,6 +1665,85 @@
      *val = func();
      (*script) += 4;
  }
+@@ -2897,6 +2897,7 @@
+ #define tBgHoriz     data[5]
+ #define tBgVert      data[6]
+ #define tMonSpriteId data[15]
++static IntrCallback sFieldMoveVBlank[NUM_TASKS];
+ 
+ // Sprite data for field move mon sprite
+ #define sSpecies       data[0]
+@@ -2949,7 +2950,7 @@
+ {
+     task->data[11] = REG_WININ;
+     task->data[12] = REG_WINOUT;
+-    StoreWordInTwoHalfwords((u16*) &task->data[13], (u32)gMain.vblankCallback);
++    sFieldMoveVBlank[task - gTasks] = gMain.vblankCallback;
+     task->tWinHoriz = WIN_RANGE(DISPLAY_WIDTH, DISPLAY_WIDTH + 1);
+     task->tWinVert = WIN_RANGE(DISPLAY_HEIGHT / 2, DISPLAY_HEIGHT / 2 + 1);
+     task->tWinIn = WININ_WIN0_BG_ALL | WININ_WIN0_OBJ | WININ_WIN0_CLR;
+@@ -3048,7 +3049,7 @@
+ static void FieldMoveShowMonOutdoorsEffect_End(struct Task *task)
+ {
+     IntrCallback callback;
+-    LoadWordFromTwoHalfwords((u16 *)&task->data[13], (u32 *)&callback);
++    callback = sFieldMoveVBlank[task - gTasks];
+     SetVBlankCallback(callback);
+     InitTextBoxGfxAndPrinters();
+     FreeResourcesAndDestroySprite(&gSprites[task->tMonSpriteId], task->tMonSpriteId);
+@@ -3060,8 +3061,9 @@
+ {
+     IntrCallback callback;
+     struct Task *task = &gTasks[FindTaskIdByFunc(Task_FieldMoveShowMonOutdoors)];
+-    LoadWordFromTwoHalfwords((u16 *)&task->data[13], (u32 *)&callback);
+-    callback();
++    callback = sFieldMoveVBlank[task - gTasks];
++    if (callback)
++        callback();
+     SetGpuReg(REG_OFFSET_WIN0H, task->tWinHoriz);
+     SetGpuReg(REG_OFFSET_WIN0V, task->tWinVert);
+     SetGpuReg(REG_OFFSET_WININ, task->tWinIn);
+@@ -3117,7 +3119,7 @@
+ {
+     SetGpuReg(REG_OFFSET_BG0HOFS, task->tBgHoriz);
+     SetGpuReg(REG_OFFSET_BG0VOFS, task->tBgVert);
+-    StoreWordInTwoHalfwords((u16 *)&task->data[13], (u32)gMain.vblankCallback);
++    sFieldMoveVBlank[task - gTasks] = gMain.vblankCallback;
+     SetVBlankCallback(VBlankCB_FieldMoveShowMonIndoors);
+     task->tState++;
+ }
+@@ -3177,7 +3179,7 @@
+     u16 bg0cnt;
+     bg0cnt = (REG_BG0CNT >> 8) << 11;
+     CpuFill32(0, (void *)VRAM + bg0cnt, 0x800);
+-    LoadWordFromTwoHalfwords((u16 *)&task->data[13], (u32 *)&intrCallback);
++    intrCallback = sFieldMoveVBlank[task - gTasks];
+     SetVBlankCallback(intrCallback);
+     InitTextBoxGfxAndPrinters();
+     FreeResourcesAndDestroySprite(&gSprites[task->tMonSpriteId], task->tMonSpriteId);
+@@ -3190,8 +3192,9 @@
+     IntrCallback intrCallback;
+     struct Task *task;
+     task = &gTasks[FindTaskIdByFunc(Task_FieldMoveShowMonIndoors)];
+-    LoadWordFromTwoHalfwords((u16 *)&task->data[13], (u32 *)&intrCallback);
+-    intrCallback();
++    intrCallback = sFieldMoveVBlank[task - gTasks];
++    if (intrCallback)
++        intrCallback();
+     SetGpuReg(REG_OFFSET_BG0HOFS, task->tBgHoriz);
+     SetGpuReg(REG_OFFSET_BG0VOFS, task->tBgVert);
+ }
+--- a/src/field_player_avatar.c
++++ b/src/field_player_avatar.c
+@@ -1787,7 +1787,7 @@
+ 
+ void InitPlayerAvatar(s16 x, s16 y, enum Direction direction, enum Gender gender)
+ {
+-    struct ObjectEventTemplate playerObjEventTemplate;
++    struct ObjectEventTemplate playerObjEventTemplate = {0};
+     u8 objectEventId;
+     struct ObjectEvent *objectEvent;
+ 
 --- a/src/fldeff_rocksmash.c
 +++ b/src/fldeff_rocksmash.c
 @@ -110,7 +110,7 @@
@@ -1227,6 +1778,49 @@
  }
  
  static void FreeDestroyTask(u32 taskId)
+--- a/src/frontier_util.c
++++ b/src/frontier_util.c
+@@ -3344,7 +3344,7 @@
+ #define tMenuTaskId   data[1]
+ #define tArrowTaskId  data[2]
+ #define tScrollOffset data[3]
+-#define tListPointerElemId 4
++static u16 *sBannedListByTask[NUM_TASKS];
+ 
+ static u16 *MakeCaughtBannesSpeciesList(u32 totalBannedSpecies)
+ {
+@@ -3375,7 +3375,7 @@
+         sCaughtBannedSpeciesListTemplate.cursorPal,
+         sCaughtBannedSpeciesListTemplate.cursorShadowPal
+     };
+-    u16 *list = (u16 *) GetWordTaskArg(gSpecialVar_0x8006, tListPointerElemId);
++    u16 *list = sBannedListByTask[gSpecialVar_0x8006];
+     AddTextPrinterParameterized4(windowId,
+                                  sCaughtBannedSpeciesListTemplate.fontId,
+                                  sCaughtBannedSpeciesListTemplate.item_X, y,
+@@ -3400,7 +3400,7 @@
+     u32 inputTaskId = CreateTask(Task_BannedSpeciesWindowInput, 3);
+     gTasks[inputTaskId].tWindowId = windowId;
+     gSpecialVar_0x8006 = inputTaskId;
+-    SetWordTaskArg(inputTaskId, tListPointerElemId, (u32)listItems);
++    sBannedListByTask[inputTaskId] = listItems;
+     u32 menuTaskId = ListMenuInit(&listTemplate, 0, 0);
+     gTasks[inputTaskId].tMenuTaskId = menuTaskId;
+     gTasks[inputTaskId].tArrowTaskId = TASK_NONE;
+@@ -3424,7 +3424,7 @@
+         ScriptContext_Enable();
+         if (gTasks[taskId].tArrowTaskId < TASK_NONE)
+             RemoveScrollIndicatorArrowPair(gTasks[taskId].tArrowTaskId);
+-        Free((struct ListItem *)(GetWordTaskArg(taskId, tListPointerElemId)));
++        FREE_AND_SET_NULL(sBannedListByTask[taskId]);
+         DestroyListMenuTask(gTasks[taskId].tMenuTaskId, NULL, NULL);
+         ClearStdWindowAndFrame(gTasks[taskId].tWindowId, TRUE);
+         RemoveWindow(gTasks[taskId].tWindowId);
+@@ -3436,4 +3436,3 @@
+ #undef tMenuTaskId
+ #undef tArrowTaskId
+ #undef tScrollOffset
+-#undef tListPointerElemId
 --- a/src/hall_of_fame.c
 +++ b/src/hall_of_fame.c
 @@ -1295,7 +1295,8 @@
@@ -1271,6 +1865,52 @@
          if (tTimer > 15)
          {
              tTimer = 0;
+--- a/src/item_menu_icons.c
++++ b/src/item_menu_icons.c
+@@ -664,7 +664,8 @@
+     dynamicGfx->images[0].relativeFrames = FALSE;
+ 
+     spriteId = CreateSprite(&newSprTemplate, x, y, 0);
+-    StoreWordInTwoHalfwords((u16 *) &gSprites[spriteId].data[BERRY_ICON_GFX_PTR_DATA_ID], (u32) dynamicGfx);
++    if (spriteId == MAX_SPRITES)
++        Free(dynamicGfx);
+     return spriteId;
+ }
+ 
+@@ -677,7 +678,7 @@
+ u32 CreateSpinningBerrySprite(u32 berryId, s32 x, s32 y, bool32 startAffine)
+ {
+     u32 spriteId = CreateBerrySprite(&sBerryPicRotatingSpriteTemplate, berryId, x, y);
+-    if (startAffine)
++    if (startAffine && spriteId != MAX_SPRITES)
+         StartSpriteAffineAnim(&gSprites[spriteId], 1);
+ 
+     return spriteId;
+@@ -685,16 +686,19 @@
+ 
+ void DestroyBerryIconSprite(u32 spriteId, u32 berryId, bool32 freePal)
+ {
+-    DestroyBerryIconSpritePtr(&gSprites[spriteId], berryId, freePal);
++    if (spriteId < MAX_SPRITES)
++        DestroyBerryIconSpritePtr(&gSprites[spriteId], berryId, freePal);
+ }
+ 
+ void DestroyBerryIconSpritePtr(struct Sprite *sprite, u32 berryId, bool32 freePal)
+ {
+-    u32 gfxBuffer;
+-
+-    LoadWordFromTwoHalfwords((u16 *) &sprite->data[BERRY_ICON_GFX_PTR_DATA_ID], &gfxBuffer);
+-    Free((void *)gfxBuffer);
++    // The image array belongs to the same allocation as the tiles.
++    // DestroySprite still reads the frame size when releasing its tiles.
++    if (!sprite->inUse || !sprite->images)
++        return;
++    struct BerryDynamicGfx *gfx = (void *)((u8 *)sprite->images - offsetof(struct BerryDynamicGfx, images));
+     DestroySprite(sprite);
++    Free(gfx);
+     if (freePal)
+         FreeBerryIconSpritePalette(berryId);
+ }
 --- a/src/item_use.c
 +++ b/src/item_use.c
 @@ -1435,7 +1435,8 @@
@@ -1283,6 +1923,22 @@
  
      if (gPartyMenu.slotId == 0)
          battlerTarget = B_POSITION_PLAYER_LEFT;
+--- a/src/link_rfu_3.c
++++ b/src/link_rfu_3.c
+@@ -682,6 +682,13 @@
+ {
+     bool8 retVal;
+ 
++    if (gRfuLinkStatus == NULL || idx >= ARRAY_COUNT(gRfuLinkStatus->partner))
++    {
++        memset(gameData, 0, RFU_GAME_NAME_LENGTH);
++        memset(username, 0, RFU_USER_NAME_LENGTH);
++        return FALSE;
++    }
++
+     if (lman.parent_child == MODE_PARENT)
+     {
+         retVal = TRUE;
 --- a/src/list_menu.c
 +++ b/src/list_menu.c
 @@ -13,15 +13,9 @@
@@ -1314,8 +1970,15 @@
  
  struct RedArrowCursor
  {
-@@ -394,7 +391,7 @@
+@@ -392,9 +389,14 @@
+     return taskId;
+ }
  
++struct ListMenu *WishesListForTask(u8 listTaskId)
++{
++    return &sNativeLists[listTaskId];
++}
++
  s32 ListMenu_ProcessInput(u8 listTaskId)
  {
 -    struct ListMenu *list = (void *) gTasks[listTaskId].data;
@@ -1323,7 +1986,7 @@
  
      if (JOY_NEW(A_BUTTON))
      {
-@@ -468,7 +465,7 @@
+@@ -468,7 +470,7 @@
  
  void DestroyListMenuTask(u8 listTaskId, u16 *scrollOffset, u16 *selectedRow)
  {
@@ -1332,7 +1995,7 @@
  
      if (scrollOffset != NULL)
          *scrollOffset = list->scrollOffset;
-@@ -483,7 +480,7 @@
+@@ -483,7 +485,7 @@
  
  void RedrawListMenu(u8 listTaskId)
  {
@@ -1341,7 +2004,7 @@
  
      FillWindowPixelBuffer(list->template.windowId, PIXEL_FILL(list->template.fillValue));
      ListMenuPrintEntries(list, list->scrollOffset, 0, list->template.maxShowed);
-@@ -494,7 +491,7 @@
+@@ -494,7 +496,7 @@
  // unused
  void ChangeListMenuPals(u8 listTaskId, u8 cursorPal, u8 fillValue, u8 cursorShadowPal)
  {
@@ -1350,7 +2013,7 @@
  
      list->template.cursorPal = cursorPal;
      list->template.fillValue = fillValue;
-@@ -504,7 +501,7 @@
+@@ -504,7 +506,7 @@
  // unused
  void ChangeListMenuCoords(u8 listTaskId, u8 x, u8 y)
  {
@@ -1359,7 +2022,7 @@
  
      SetWindowAttribute(list->template.windowId, WINDOW_TILEMAP_LEFT, x);
      SetWindowAttribute(list->template.windowId, WINDOW_TILEMAP_TOP, y);
-@@ -536,7 +533,7 @@
+@@ -536,7 +538,7 @@
  
  void ListMenuGetCurrentItemArrayId(u8 listTaskId, u16 *arrayId)
  {
@@ -1368,7 +2031,7 @@
  
      if (arrayId != NULL)
          *arrayId = list->scrollOffset + list->selectedRow;
-@@ -544,7 +541,7 @@
+@@ -544,7 +546,7 @@
  
  void ListMenuGetScrollAndRow(u8 listTaskId, u16 *scrollOffset, u16 *selectedRow)
  {
@@ -1377,7 +2040,7 @@
  
      if (scrollOffset != NULL)
          *scrollOffset = list->scrollOffset;
-@@ -554,14 +551,14 @@
+@@ -554,14 +556,14 @@
  
  void ListMenuSetCursorWrap(u8 listTaskId, bool8 wrap)
  {
@@ -1394,7 +2057,7 @@
      u8 yMultiplier = GetFontAttribute(list->template.fontId, FONTATTR_MAX_LETTER_HEIGHT) + list->template.itemVerticalPadding;
  
      return list->selectedRow * yMultiplier + list->template.upText_Y;
-@@ -570,7 +567,7 @@
+@@ -570,7 +572,7 @@
  static u8 ListMenuInitInternal(struct ListMenuTemplate *listMenuTemplate, u16 scrollOffset, u16 selectedRow)
  {
      u8 listTaskId = CreateTask(ListMenuDummyTask, 0);
@@ -1403,7 +2066,7 @@
  
      list->template = *listMenuTemplate;
      list->scrollOffset = scrollOffset;
-@@ -936,7 +933,7 @@
+@@ -936,7 +938,7 @@
  // unused
  s32 ListMenuGetTemplateField(u8 taskId, u8 field)
  {
@@ -1412,7 +2075,7 @@
  
      switch (field)
      {
-@@ -980,7 +977,7 @@
+@@ -980,7 +982,7 @@
  
  void ListMenuSetTemplateField(u8 taskId, u8 field, s32 value)
  {
@@ -1421,7 +2084,7 @@
  
      switch (field)
      {
-@@ -1122,7 +1119,7 @@
+@@ -1122,7 +1124,7 @@
      }
  
      taskId = CreateTask(Task_ScrollIndicatorArrowPair, 0);
@@ -1430,7 +2093,7 @@
  
      data->field_0 = 0;
      data->scrollOffset = scrollOffset;
-@@ -1174,7 +1171,7 @@
+@@ -1174,7 +1176,7 @@
  
  static void Task_ScrollIndicatorArrowPair(u8 taskId)
  {
@@ -1439,7 +2102,7 @@
      u16 currItem = (*data->scrollOffset);
  
      if (currItem == data->fullyUpThreshold && currItem != 0xFFFF)
-@@ -1193,7 +1190,7 @@
+@@ -1193,7 +1195,7 @@
  void Task_ScrollIndicatorArrowPairOnMainMenu(u8 taskId)
  {
      s16 *data = gTasks[taskId].data;
@@ -1448,7 +2111,7 @@
  
      if (tIsScrolled)
      {
-@@ -1211,7 +1208,7 @@
+@@ -1211,7 +1213,7 @@
  
  void RemoveScrollIndicatorArrowPair(u8 taskId)
  {
@@ -1457,7 +2120,7 @@
  
      if (data->tileTag != TAG_NONE)
          FreeSpriteTilesByTag(data->tileTag);
-@@ -1368,12 +1365,12 @@
+@@ -1368,12 +1370,12 @@
      }
  
      taskId = CreateTask(Task_RedOutlineCursor, 0);
@@ -1472,7 +2135,7 @@
      ListMenuSetUpRedOutlineCursorSpriteOamTable(cursor->rowWidth, cursor->rowHeight, data->subspritesPtr);
  
      spriteTemplate = gDummySpriteTemplate;
-@@ -1396,7 +1393,7 @@
+@@ -1396,7 +1398,7 @@
  
  static void ListMenuUpdateRedOutlineCursorObject(u8 taskId, u16 x, u16 y)
  {
@@ -1481,7 +2144,7 @@
  
      gSprites[data->spriteId].x = x + 120;
      gSprites[data->spriteId].y = y + 120;
-@@ -1404,7 +1401,7 @@
+@@ -1404,7 +1406,7 @@
  
  static void ListMenuRemoveRedOutlineCursorObject(u8 taskId)
  {
@@ -1567,6 +2230,27 @@
          ReadKeys();
  #if defined(__APPLE__)
          agbmain_trace(82);
+@@ -581,17 +583,9 @@
+ {
+     gMain.intrCheck &= ~INTR_FLAG_VBLANK;
+ 
+-    if (gWirelessCommType != 0)
+-    {
+-        // Desynchronization may occur if wireless adapter is connected
+-        // and we call VBlankIntrWait();
+-        while (!(gMain.intrCheck & INTR_FLAG_VBLANK))
+-            ;
+-    }
+-    else
+-    {
+-        VBlankIntrWait();
+-    }
++    // The native frame hook delivers VBlank synchronously, even on maps
++    // that enable the wireless lobby flag. No IRQ can break a spin loop.
++    VBlankIntrWait();
+ }
+ 
+ void SetTrainerHillVBlankCounter(u32 *counter)
 --- a/src/main_menu_bw.c
 +++ b/src/main_menu_bw.c
 @@ -20,6 +20,7 @@
@@ -2245,7 +2929,15 @@
      }
 --- a/src/pokemon_jump.c
 +++ b/src/pokemon_jump.c
-@@ -1518,7 +1518,7 @@
+@@ -173,6 +173,7 @@
+ 
+ struct PokemonJumpGfx
+ {
++    void (*update)(void);
+     bool32 funcFinished;
+     u16 mainState;
+     u8 taskId;
+@@ -1518,7 +1519,7 @@
  {
      int i;
      s16 *data = gTasks[taskId].data;
@@ -2254,6 +2946,27 @@
  
      switch (tState)
      {
+@@ -3009,7 +3010,7 @@
+ 
+ static void SetUpPokeJumpGfxFunc(void (*func)(void))
+ {
+-    SetWordTaskArg(sPokemonJumpGfx->taskId, 0, (u32) func);
++    sPokemonJumpGfx->update = func;
+     sPokemonJumpGfx->mainState = 0;
+     sPokemonJumpGfx->funcFinished = FALSE;
+ }
+@@ -3018,10 +3019,7 @@
+ {
+     if (!sPokemonJumpGfx->funcFinished)
+     {
+-        // Read the function set in the data by SetUpPokeJumpGfxFunc
+-        void (*func)(void) = (void *)(GetWordTaskArg(taskId, 0));
+-
+-        func();
++        sPokemonJumpGfx->update();
+     }
+ }
+ 
 --- a/src/pokemon_storage_system.c
 +++ b/src/pokemon_storage_system.c
 @@ -1902,7 +1902,7 @@
@@ -2265,6 +2978,66 @@
      s32 center;
  
      memset(&template, 0, sizeof(template));
+@@ -1967,6 +1967,10 @@
+ static void CB2_PokeStorage(void)
+ {
+     RunTasks();
++    // Task_ChangeScreen releases all storage state during RunTasks.
++    // Its sprite callbacks must not run again after that point.
++    if (sStorage == NULL)
++        return;
+     DoScheduledBgTilemapCopiesToVram();
+     ScrollBackground();
+     UpdateCloseBoxButtonFlash();
+@@ -1978,7 +1982,7 @@
+ {
+     ResetTasks();
+     sCurrentBoxOption = boxOption;
+-    sStorage = Alloc(sizeof(*sStorage));
++    sStorage = AllocZeroed(sizeof(*sStorage));
+     if (sStorage == NULL)
+     {
+         if (boxOption == OPTION_SELECT_MON)
+@@ -2001,7 +2005,7 @@
+ static void CB2_ReturnToPokeStorage(void)
+ {
+     ResetTasks();
+-    sStorage = Alloc(sizeof(*sStorage));
++    sStorage = AllocZeroed(sizeof(*sStorage));
+     if (sStorage == NULL)
+     {
+         if (sStorage->boxOption == OPTION_SELECT_MON)
+@@ -3891,6 +3895,7 @@
+ 
+ static void FreePokeStorageData(void)
+ {
++    SetVBlankCallback(NULL);
+     TilemapUtil_Free();
+     MultiMove_Free();
+     FREE_AND_SET_NULL(sStorage);
+@@ -4034,7 +4039,10 @@
+     u8 palSlot;
+     u8 spriteId;
+     struct SpriteSheet sheet = {sStorage->tileBuffer, MON_PIC_SIZE, GFXTAG_DISPLAY_MON};
+-    struct SpritePalette palette = {sStorage->displayMonPalette, PALTAG_DISPLAY_MON};
++    // An empty PC slot has no portrait. Reserve its palette tag with
++    // blank colors until LoadDisplayMonGfx supplies the selected mon.
++    static const u16 ALIGNED(4) blankPalette[16] = {0};
++    struct SpritePalette palette = {blankPalette, PALTAG_DISPLAY_MON};
+     struct SpriteTemplate template = sSpriteTemplate_DisplayMon;
+ 
+     for (i = 0; i < MON_PIC_SIZE; i++)
+@@ -5175,7 +5183,9 @@
+ 
+ static void SetMovingMonPriority(u8 priority)
+ {
+-    sStorage->movingMonSprite->oam.priority = priority;
++    // Navigation also moves the cursor when its hand is empty.
++    if (sStorage->movingMonSprite != NULL)
++        sStorage->movingMonSprite->oam.priority = priority;
+ }
+ 
+ static void SpriteCB_HeldMon(struct Sprite *sprite)
 --- a/src/pokemon_summary_screen.c
 +++ b/src/pokemon_summary_screen.c
 @@ -1310,7 +1310,9 @@
@@ -2341,6 +3114,69 @@
  }
  
  static bool8 SetupGraphics(void)
+--- a/src/rayquaza_scene.c
++++ b/src/rayquaza_scene.c
+@@ -1,4 +1,5 @@
+ #include "global.h"
++#include "dma3.h"
+ #include "rayquaza_scene.h"
+ #include "event_object_movement.h"
+ #include "sprite.h"
+@@ -1536,8 +1537,9 @@
+ {
+     ResetTempTileDataBuffers();
+     DecompressAndCopyTileDataToVram(0, gRaySceneDuoFight_Clouds_Gfx, 0, 0, 0);
++    // Native DMA runs synchronously instead of on a hardware interrupt.
+     while (FreeTempTileDataBuffersIfPossible())
+-        ;
++        ProcessDma3Requests();
+     DecompressDataWithHeaderWram(gRaySceneDuoFight_Clouds2_Tilemap, sRayScene->tilemapBuffers[0]);
+     DecompressDataWithHeaderWram(gRaySceneDuoFight_Clouds1_Tilemap, sRayScene->tilemapBuffers[1]);
+     DecompressDataWithHeaderWram(gRaySceneDuoFight_Clouds3_Tilemap, sRayScene->tilemapBuffers[2]);
+@@ -1976,8 +1978,9 @@
+     DecompressAndCopyTileDataToVram(0, gRaySceneDuoFight_Clouds_Gfx, 0, 0, 0); // Re-uses clouds from previous scene
+     DecompressAndCopyTileDataToVram(1, gRaySceneTakesFlight_Bg_Gfx, 0, 0, 0);
+     DecompressAndCopyTileDataToVram(2, gRaySceneTakesFlight_Rayquaza_Gfx, 0, 0, 0);
++    // Native DMA runs synchronously instead of on a hardware interrupt.
+     while (FreeTempTileDataBuffersIfPossible())
+-        ;
++        ProcessDma3Requests();
+     DecompressDataWithHeaderWram(gRaySceneDuoFight_Clouds2_Tilemap, sRayScene->tilemapBuffers[0]);
+     DecompressDataWithHeaderWram(gRaySceneTakesFlight_Bg_Tilemap, sRayScene->tilemapBuffers[1]);
+     DecompressDataWithHeaderWram(gRaySceneTakesFlight_Rayquaza_Tilemap, sRayScene->tilemapBuffers[2]);
+@@ -2179,8 +2182,9 @@
+     ResetTempTileDataBuffers();
+     DecompressAndCopyTileDataToVram(0, gRaySceneDescends_Light_Gfx, 0, 0, 0);
+     DecompressAndCopyTileDataToVram(1, gRaySceneDescends_Bg_Gfx, 0, 0, 0);
++    // Native DMA runs synchronously instead of on a hardware interrupt.
+     while (FreeTempTileDataBuffersIfPossible())
+-        ;
++        ProcessDma3Requests();
+     DecompressDataWithHeaderWram(gRaySceneDescends_Light_Tilemap, sRayScene->tilemapBuffers[0]);
+     DecompressDataWithHeaderWram(gRaySceneDescends_Bg_Tilemap, sRayScene->tilemapBuffers[3]);
+     CpuFastFill16(0, sRayScene->tilemapBuffers[2], BG_SCREEN_SIZE);
+@@ -2430,8 +2434,9 @@
+     DecompressAndCopyTileDataToVram(1, gRaySceneCharges_Rayquaza_Gfx, 0, 0, 0);
+     DecompressAndCopyTileDataToVram(2, gRaySceneCharges_Streaks_Gfx, 0, 0, 0);
+     DecompressAndCopyTileDataToVram(3, gRaySceneCharges_Bg_Gfx, 0, 0, 0);
++    // Native DMA runs synchronously instead of on a hardware interrupt.
+     while (FreeTempTileDataBuffersIfPossible())
+-        ;
++        ProcessDma3Requests();
+     DecompressDataWithHeaderWram(gRaySceneCharges_Orbs_Tilemap, sRayScene->tilemapBuffers[0]);
+     DecompressDataWithHeaderWram(gRaySceneCharges_Rayquaza_Tilemap, sRayScene->tilemapBuffers[1]);
+     DecompressDataWithHeaderWram(gRaySceneCharges_Streaks_Tilemap, sRayScene->tilemapBuffers[2]);
+@@ -2615,8 +2620,9 @@
+     ResetTempTileDataBuffers();
+     DecompressAndCopyTileDataToVram(2, gRaySceneChasesAway_Ring_Gfx, 0, 0, 0);
+     DecompressAndCopyTileDataToVram(0, gRaySceneChasesAway_Light_Gfx, 0, 0, 0);
++    // Native DMA runs synchronously instead of on a hardware interrupt.
+     while (FreeTempTileDataBuffersIfPossible())
+-        ;
++        ProcessDma3Requests();
+     DecompressDataWithHeaderWram(gRaySceneChasesAway_Bg_Tilemap, sRayScene->tilemapBuffers[1]);
+     DecompressDataWithHeaderWram(gRaySceneChasesAway_Light_Tilemap, sRayScene->tilemapBuffers[0]);
+     DecompressDataWithHeaderWram(gRaySceneChasesAway_Ring_Tilemap, sRayScene->tilemapBuffers[2]);
 --- a/src/save.c
 +++ b/src/save.c
 @@ -1095,3 +1095,105 @@
@@ -2541,6 +3377,243 @@
  }
  
  void LockPlayerFieldControls(void)
+--- a/src/script_menu.c
++++ b/src/script_menu.c
+@@ -52,6 +52,7 @@
+ 
+ static u8 sLilycoveSSTidalSelections[SSTIDAL_SELECTION_COUNT];
+ 
++extern struct ListMenu *WishesListForTask(u8 listTaskId);
+ static void FreeListMenuItems(struct ListMenuItem *items, u32 count);
+ static void Task_HandleScrollingMultichoiceInput(u8 taskId);
+ static void Task_HandleMultichoiceInput(u8 taskId);
+@@ -339,7 +340,7 @@
+     taskId = FindTaskIdByFunc(Task_HandleScrollingMultichoiceInput);
+     if (taskId != TASK_NONE)
+     {
+-        ListMenuGetScrollAndRow(gTasks[taskId].data[0], &gScrollableMultichoice_ScrollOffset, NULL);
++        gScrollableMultichoice_ScrollOffset = list->scrollOffset;
+         if (sDynamicMenuEventId != DYN_MULTICHOICE_CB_NONE && sDynamicListMenuEventCollections[sDynamicMenuEventId].OnSelectionChanged && !onInit)
+         {
+             struct DynamicListMenuEventArgs eventArgs = {.selectedItem = itemIndex, .windowId = list->template.windowId, .list = &list->template};
+@@ -393,8 +394,7 @@
+     gTasks[taskId].data[2] = windowId;
+     gTasks[taskId].data[5] = argc;
+     gTasks[taskId].data[7] = maxBeforeScroll;
+-    StoreWordInTwoHalfwords((u16*) &gTasks[taskId].data[3], (u32) items);
+-    list = (void *) gTasks[gTasks[taskId].data[0]].data;
++    list = WishesListForTask(gTasks[taskId].data[0]);
+     ListMenuChangeSelectionFull(list, TRUE, FALSE, initialRow, TRUE);
+ 
+     if (sDynamicMenuEventId != DYN_MULTICHOICE_CB_NONE && sDynamicListMenuEventCollections[sDynamicMenuEventId].OnSelectionChanged)
+@@ -530,7 +530,7 @@
+             RemoveScrollIndicatorArrowPair(gTasks[taskId].data[6]);
+         }
+ 
+-        LoadWordFromTwoHalfwords((u16*) &gTasks[taskId].data[3], (u32* )(&items));
++        items = (struct ListMenuItem *)WishesListForTask(gTasks[taskId].data[0])->template.items;
+         FreeListMenuItems(items, gTasks[taskId].data[5]);
+         TRY_FREE_AND_SET_NULL(sDynamicMenuEventScratchPad);
+         DestroyListMenuTask(gTasks[taskId].data[0], NULL, NULL);
+--- a/src/shop.c
++++ b/src/shop.c
+@@ -428,14 +428,13 @@
+ #define tItemCount  data[1]
+ #define tItemId     data[5]
+ #define tListTaskId data[7]
+-#define tCallbackHi data[8]
+-#define tCallbackLo data[9]
++// Save the choice across the fade. A native callback cannot fit in two halfwords.
++#define tSelling data[8]
+ 
+ static void Task_HandleShopMenuBuy(u8 taskId)
+ {
+     s16 *data = gTasks[taskId].data;
+-    tCallbackHi = (u32)CB2_InitBuyMenu >> 16;
+-    tCallbackLo = (u32)CB2_InitBuyMenu;
++    tSelling = FALSE;
+     gTasks[taskId].func = Task_GoToBuyOrSellMenu;
+     FadeScreen(FADE_TO_BLACK, 0);
+ }
+@@ -443,8 +442,7 @@
+ static void Task_HandleShopMenuSell(u8 taskId)
+ {
+     s16 *data = gTasks[taskId].data;
+-    tCallbackHi = (u32)CB2_GoToSellMenu >> 16;
+-    tCallbackLo = (u32)CB2_GoToSellMenu;
++    tSelling = TRUE;
+     gTasks[taskId].func = Task_GoToBuyOrSellMenu;
+     FadeScreen(FADE_TO_BLACK, 0);
+ }
+@@ -472,8 +470,9 @@
+     s16 *data = gTasks[taskId].data;
+     if (!gPaletteFade.active)
+     {
++        MainCallback next = tSelling ? CB2_GoToSellMenu : CB2_InitBuyMenu;
+         DestroyTask(taskId);
+-        SetMainCallback2((MainCallback)((u16)tCallbackHi << 16 | (u16)tCallbackLo));
++        SetMainCallback2(next);
+     }
+ }
+ 
+@@ -961,6 +960,8 @@
+             (u16)sShopData->viewportObjects[i][Y_COORD] * 16 + 48 - graphicsInfo->height / 2,
+             2);
+ 
++        if (spriteId == MAX_SPRITES)
++            continue;
+         if (BuyMenuCheckIfObjectEventOverlapsMenuBg(sShopData->viewportObjects[i]) == TRUE)
+         {
+             gSprites[spriteId].subspriteTableNum = 4;
+@@ -1342,8 +1343,7 @@
+ #undef tItemCount
+ #undef tItemId
+ #undef tListTaskId
+-#undef tCallbackHi
+-#undef tCallbackLo
++#undef tSelling
+ 
+ void CreateZShardMartMenu(const u16 *itemsForSale)
+ {
+--- a/src/slot_machine.c
++++ b/src/slot_machine.c
+@@ -422,8 +422,7 @@
+ 
+ static void CB2_SlotMachineSetup(void);
+ static void CB2_SlotMachine(void);
+-static void PlaySlotMachine_Internal(u8, MainCallback);
+-static void SlotMachineDummyTask(u8);
++static void CB2_CloseSlotMachine(void);
+ static void SlotMachineSetup_InitBgsWindows(void);
+ static void SlotMachineSetup_InitVRAM(void);
+ static void SlotMachineSetup_InitOAM(void);
+@@ -1033,7 +1032,8 @@
+     u8 taskId;
+ 
+     sSlotMachine = AllocZeroed(sizeof(*sSlotMachine));
+-    PlaySlotMachine_Internal(machineId, exitCallback);
++    sSlotMachine->machineId = machineId;
++    sSlotMachine->prevMainCb = exitCallback;
+     taskId = CreateTask(Task_FadeToSlotMachine, 0);
+     gTasks[taskId].tState = 0;
+ }
+@@ -1120,31 +1120,6 @@
+     SetGpuReg(REG_OFFSET_WINOUT, sSlotMachine->winOut);
+ }
+ 
+-#define tMachineId    data[0]
+-#define tExitCallback data[1]
+-
+-static void PlaySlotMachine_Internal(u8 machineId, MainCallback exitCallback)
+-{
+-    struct Task *task = &gTasks[CreateTask(SlotMachineDummyTask, 0xFF)];
+-    task->tMachineId = machineId;
+-    StoreWordInTwoHalfwords((u16*) &task->tExitCallback, (intptr_t)exitCallback);
+-}
+-
+-// Extracts and assigns machineId and exit callback from task.
+-static void SlotMachine_InitFromTask(void)
+-{
+-    struct Task *task = &gTasks[FindTaskIdByFunc(SlotMachineDummyTask)];
+-    sSlotMachine->machineId = task->tMachineId;
+-    LoadWordFromTwoHalfwords((u16 *)&task->tExitCallback, (u32 *)&sSlotMachine->prevMainCb);
+-}
+-
+-static void SlotMachineDummyTask(u8 taskId)
+-{
+-}
+-
+-#undef tMachineId
+-#undef tExitCallback
+-
+ static void SlotMachineSetup_InitBgsWindows(void)
+ {
+     SetVBlankCallback(NULL);
+@@ -1198,7 +1173,6 @@
+ {
+     u8 i;
+ 
+-    SlotMachine_InitFromTask();
+     sSlotMachine->state = SLOTTASK_UNFADE;
+     sSlotMachine->pikaPowerBolts = 0;
+     sSlotMachine->luckyGame = Random() & 1;
+@@ -1752,37 +1726,47 @@
+ {
+     if (!gPaletteFade.active)
+     {
+-        SetMainCallback2(sSlotMachine->prevMainCb);
+-        FREE_AND_SET_NULL(sImageTable_DigitalDisplay_Reel);
+-        FREE_AND_SET_NULL(sImageTable_DigitalDisplay_Time);
+-        FREE_AND_SET_NULL(sImageTable_DigitalDisplay_Insert);
+-        FREE_AND_SET_NULL(sImageTable_DigitalDisplay_Stop);
+-        FREE_AND_SET_NULL(sImageTable_DigitalDisplay_Win);
+-        FREE_AND_SET_NULL(sImageTable_DigitalDisplay_Lose);
+-        FREE_AND_SET_NULL(sImageTable_DigitalDisplay_Bonus);
+-        FREE_AND_SET_NULL(sImageTable_DigitalDisplay_Big);
+-        FREE_AND_SET_NULL(sImageTable_DigitalDisplay_Reg);
+-        FREE_AND_SET_NULL(sImageTable_DigitalDisplay_AButton);
+-        FREE_AND_SET_NULL(sImageTable_DigitalDisplay_Smoke);
+-        FREE_AND_SET_NULL(sImageTable_DigitalDisplay_Number);
+-        FREE_AND_SET_NULL(sImageTable_DigitalDisplay_Pokeball);
+-        FREE_AND_SET_NULL(sImageTable_DigitalDisplay_DPad);
+-        TRY_FREE_AND_SET_NULL(sImageTable_ReelTimePikachu);
+-        TRY_FREE_AND_SET_NULL(sImageTable_ReelTimeMachineAntennae);
+-        TRY_FREE_AND_SET_NULL(sImageTable_ReelTimeMachine);
+-        TRY_FREE_AND_SET_NULL(sImageTable_BrokenReelTimeMachine);
+-        FREE_AND_SET_NULL(sMenuGfx);
+-        FREE_AND_SET_NULL(sSelectedPikaPowerTile);
+-        FREE_AND_SET_NULL(sReelOverlay_Tilemap);
+-        FREE_AND_SET_NULL(sDigitalDisplayGfxPtr);
+-        FREE_AND_SET_NULL(sReelTimeGfxPtr);
+-        FREE_AND_SET_NULL(sReelButtonPress_Tilemap);
+-        FREE_AND_SET_NULL(sReelBackground_Gfx);
+-        FREE_AND_SET_NULL(sReelBackgroundSpriteSheet);
+-        FREE_AND_SET_NULL(sSlotMachineSpritesheetsPtr);
+-        FREE_AND_SET_NULL(sSlotMachine);
++        // RunTasks and AnimateSprites still use the reels in this frame.
++        SetVBlankCallback(NULL);
++        SetMainCallback2(CB2_CloseSlotMachine);
+     }
+     return FALSE;
++}
++
++static void CB2_CloseSlotMachine(void)
++{
++    MainCallback next = sSlotMachine->prevMainCb;
++    ResetTasks();
++    ResetSpriteData();
++    FREE_AND_SET_NULL(sImageTable_DigitalDisplay_Reel);
++    FREE_AND_SET_NULL(sImageTable_DigitalDisplay_Time);
++    FREE_AND_SET_NULL(sImageTable_DigitalDisplay_Insert);
++    FREE_AND_SET_NULL(sImageTable_DigitalDisplay_Stop);
++    FREE_AND_SET_NULL(sImageTable_DigitalDisplay_Win);
++    FREE_AND_SET_NULL(sImageTable_DigitalDisplay_Lose);
++    FREE_AND_SET_NULL(sImageTable_DigitalDisplay_Bonus);
++    FREE_AND_SET_NULL(sImageTable_DigitalDisplay_Big);
++    FREE_AND_SET_NULL(sImageTable_DigitalDisplay_Reg);
++    FREE_AND_SET_NULL(sImageTable_DigitalDisplay_AButton);
++    FREE_AND_SET_NULL(sImageTable_DigitalDisplay_Smoke);
++    FREE_AND_SET_NULL(sImageTable_DigitalDisplay_Number);
++    FREE_AND_SET_NULL(sImageTable_DigitalDisplay_Pokeball);
++    FREE_AND_SET_NULL(sImageTable_DigitalDisplay_DPad);
++    TRY_FREE_AND_SET_NULL(sImageTable_ReelTimePikachu);
++    TRY_FREE_AND_SET_NULL(sImageTable_ReelTimeMachineAntennae);
++    TRY_FREE_AND_SET_NULL(sImageTable_ReelTimeMachine);
++    TRY_FREE_AND_SET_NULL(sImageTable_BrokenReelTimeMachine);
++    FREE_AND_SET_NULL(sMenuGfx);
++    FREE_AND_SET_NULL(sSelectedPikaPowerTile);
++    FREE_AND_SET_NULL(sReelOverlay_Tilemap);
++    FREE_AND_SET_NULL(sDigitalDisplayGfxPtr);
++    FREE_AND_SET_NULL(sReelTimeGfxPtr);
++    FREE_AND_SET_NULL(sReelButtonPress_Tilemap);
++    FREE_AND_SET_NULL(sReelBackground_Gfx);
++    FREE_AND_SET_NULL(sReelBackgroundSpriteSheet);
++    FREE_AND_SET_NULL(sSlotMachineSpritesheetsPtr);
++    FREE_AND_SET_NULL(sSlotMachine);
++    SetMainCallback2(next);
+ }
+ 
+ # undef tTimer
 --- a/src/task.c
 +++ b/src/task.c
 @@ -149,7 +149,7 @@
@@ -2578,6 +3651,37 @@
      SetMainCallback2(sData->callback2);
      FreeAllWindowBuffers();
      FREE_AND_SET_NULL(sData);
+--- a/src/trainer_see.c
++++ b/src/trainer_see.c
+@@ -568,6 +568,10 @@
+     else
+     {
+         trainerBattlePtr = GetObjectEventScriptPointerByObjectEventId(objectEventId);
++        // Pyramid template trainers require the generated floor's roster.
++        if (!trainerBattlePtr || (trainerBattlePtr == BattlePyramid_TrainerBattle
++            && CurrentBattlePyramidLocation() == PYRAMID_LOCATION_NONE))
++            return 0;
+         struct ScriptContext ctx;
+         if (RunScriptImmediatelyUntilEffect(SCREFF_V1 | SCREFF_SAVE | SCREFF_HARDWARE | SCREFF_TRAINERBATTLE, trainerBattlePtr, &ctx))
+         {
+@@ -980,7 +984,7 @@
+     struct Task *task = &gTasks[taskId];
+     struct ObjectEvent *objEvent;
+ 
+-    LoadWordFromTwoHalfwords((u16*) &task->tObjEvent, (u32 *)&objEvent);
++    objEvent = &gObjectEvents[task->tObjEvent];
+     if (!task->data[7])
+     {
+         ObjectEventClearHeldMovement(objEvent);
+@@ -1002,7 +1006,7 @@
+ // Called when a buried Trainer has the reveal_trainer movement applied, from direct interaction
+ void SetBuriedTrainerMovement(struct ObjectEvent *objEvent)
+ {
+-    StoreWordInTwoHalfwords((u16*) &gTasks[CreateTask(Task_SetBuriedTrainerMovement, 0)].tObjEvent, (u32)objEvent);
++    gTasks[CreateTask(Task_SetBuriedTrainerMovement, 0)].tObjEvent = objEvent - gObjectEvents;
+ }
+ 
+ void DoTrainerApproach(void)
 --- a/src/visible.h
 +++ b/src/visible.h
 @@ -9,7 +9,7 @@
