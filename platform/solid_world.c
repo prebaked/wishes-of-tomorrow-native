@@ -249,7 +249,7 @@ static float crown_flex(const struct box *b)
     return (float)(b->y0-18)/34.0f;
 }
 
-void wishes_diorama_solids(const struct solid_world *world,int cx,int cz,
+void wishes_diorama_solids(const struct solid_world *world,float cx,float cz,
                            uint16_t *pixels,float *depth,float wind)
 {
     if (!world) return;
@@ -308,11 +308,11 @@ void wishes_diorama_solids(const struct solid_world *world,int cx,int cz,
                 if (color==0xffffu) {
                     float dx,h,dz;
                     diorama_unproject(x,y,d,&dx,&h,&dz);
-                    color=sample_top(world,cx+(int)floorf(dx),cz+(int)floorf(dz));
+                    color=sample_top(world,(int)floorf(cx+dx),(int)floorf(cz+dz));
                 } else if (color&0x8000u) {
                     float dx,h,dz;
                     diorama_unproject(x,y,d,&dx,&h,&dz);
-                    int sx=(int)floorf(dx+120.0f), sy=(int)floorf((float)(322-cz+80)-h);
+                    int sx=(int)floorf(dx+120.0f), sy=(int)floorf(402.0f-cz-h);
                     if ((unsigned)sx<W && (unsigned)sy<H) color=wishes_background[sy][sx];
                 }
                 pixels[p]=(uint16_t)(color&0x7fffu);

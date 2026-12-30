@@ -10,6 +10,6 @@ const uint8_t *wishes_surface(struct solid_world *);
 void wishes_draw_solids(const struct solid_world *world, int camera_x, int camera_z,
                         int z_offset, uint16_t *colour, float *depth);
 void wishes_sunlight(const struct solid_world *,int,int,int,uint16_t *,const float *);
-void wishes_diorama_solids(const struct solid_world *,int,int,uint16_t *,float *,float);
+void wishes_diorama_solids(const struct solid_world *,float,float,uint16_t *,float *,float);
 int wishes_in_voxel_shadow(const struct solid_world *,float,float,float);
 #endif

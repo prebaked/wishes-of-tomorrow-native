@@ -13,6 +13,7 @@ extern void WishesActorFlags(uint8_t *) __attribute__((weak_import));
 
 struct card {
     int x0, y0, x1, y1, support, perch, seated;
+    float dx, dz;
 };
 static int16_t light_height[LIGHT_H][LIGHT_W];
 
@@ -32,8 +33,8 @@ static void cast_shadows(const struct card *cards, const int *group, const uint8
             const struct card *c = &cards[group[id]];
             /* Upright world-space caster, aligned with its visible frame at the feet. */
             int height = c->y1 - y + c->support, z = c->y1 + c->perch;
-            int lx = light_cell((float)x, (float)height, 0.85f);
-            int lz = light_cell((float)z, (float)height, 0.55f);
+            int lx = light_cell((float)x+c->dx, (float)height, 0.85f);
+            int lz = light_cell((float)z+c->dz, (float)height, 0.55f);
             if ((unsigned)lx < LIGHT_W && (unsigned)lz < LIGHT_H && light_height[lz][lx] < height)
                 light_height[lz][lx] = (int16_t)height;
         }
@@ -79,12 +80,12 @@ static void receive_shadows(uint16_t *pixels, const float *depth)
 static void draw_card(int index, const struct card *c, const int *group, uint16_t *pixels, float *depth)
 {
     int foot = c->y1 + 1;
-    float dz = (float)(foot + c->perch) - 80.0f;
+    float dz = (float)(foot + c->perch) - 80.0f+c->dz;
     struct diorama_point base = diorama_project(0.0f, (float)c->support, dz);
     if (base.d < 4.0f)
         return;
     float scale = DIORAMA_FOCAL / base.d;
-    float left = base.x + ((float)c->x0 - 120.0f) * scale;
+    float left = base.x + ((float)c->x0 - 120.0f+c->dx) * scale;
     float top = base.y + (float)(c->y0 - foot) * scale;
     int x0 = (int)fmaxf(0.0f, ceilf(left - 0.5f));
     int y0 = (int)fmaxf(0.0f, ceilf(top - 0.5f));
@@ -128,7 +129,7 @@ void wishes_diorama_actors(uint16_t *pixels, float *depth, int cx, int cz, const
     if (WishesActorFlags)
         WishesActorFlags(flags);
     for (int i = 0; i < GROUPS; i++)
-        cards[i] = (struct card){W, H, -1, -1, 0, 0, 0};
+        cards[i] = (struct card){W, H, -1, -1, 0, 0, 0, 0, 0};
     for (int id = 0; id < OWNERS; id++)
         group[id] = flags[id] && gWishesPresentedSprite ? gWishesPresentedSprite[id] : OWNERS + id;
     for (int y = 0; y < H; y++)
@@ -152,6 +153,20 @@ void wishes_diorama_actors(uint16_t *pixels, float *depth, int cx, int cz, const
             if (support[id] > c->support)
                 c->support = support[id];
         }
+    /* Track sprite identity in screen space so the player stays
+     * anchored while camera motion carries the other actors. */
+    extern int WishesBetweenFrames(void);
+    static struct card previous[OWNERS];
+    if (WishesBetweenFrames()) {
+        for (int i=0;i<OWNERS;++i) {
+            struct card *c=cards+i, *old=previous+i;
+            if (old->x1<0 || c->x1<0 || c->x0==0 || c->x1==W-1 ||
+                old->x0==0 || old->x1==W-1 || c->support!=old->support) continue;
+            float dx=0.25f*(float)(old->x0+old->x1-c->x0-c->x1);
+            float dz=0.5f*(float)(old->y1-c->y1);
+            if (fabsf(dx)<=4 && fabsf(dz)<=4) { c->dx=dx; c->dz=dz; }
+        }
+    } else memcpy(previous,cards,sizeof(previous));
     cast_shadows(cards, group, flags);
     receive_shadows(pixels, depth);
     for (int i = 0; i < GROUPS; i++)

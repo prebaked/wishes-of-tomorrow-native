@@ -11,6 +11,8 @@
 
 enum { W=240, H=160 };
 static int camera_x, camera_z, active;
+static int between_frames;
+static float field_dx,field_dz;
 static uint8_t wishes_layers[H][W];
 static uint16_t pixels[W*H], first[W*H];
 static float solid_depth[W*H];
@@ -117,6 +119,17 @@ static void check_routes(void)
     assert(count==draw_count);
     assert(area_for(28,0,0,16)!=current);
     unsigned expiry=current->start+current->duration+current->gap;
+    struct visit frozen[CACHE_SIZE];
+    memcpy(frozen,population,sizeof(frozen));
+    between_frames=1;
+    field_dx=0.5f;
+    field_dz=-0.5f;
+    habitat_pass(pixels,16,0,&m,90,80);
+    habitat_pass(pixels,expiry,0,&m,90,80);
+    habitat_pass(pixels,expiry,0,&m,-120,18);
+    assert(!memcmp(frozen,population,sizeof(frozen)) && count==draw_count);
+    between_frames=0;
+    field_dx=field_dz=0;
     habitat_pass(pixels,expiry,0,&m,90,80);
     assert(draw_count>count && current->start==expiry);
     memset(population,0,sizeof(population));

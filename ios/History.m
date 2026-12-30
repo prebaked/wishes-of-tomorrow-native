@@ -79,7 +79,7 @@ void wishes_history_close(void) {
 #if TARGET_OS_IOS
 void wishes_history_init(void) {
     NSArray *args = NSProcessInfo.processInfo.arguments;
-    if ([args containsObject:@"battlecheck"]) {
+    if ([args containsObject:@"battlecheck"] || [args containsObject:@"refreshcheck"]) {
         folder = [NSHomeDirectory() stringByAppendingPathComponent:@"tmp/WishesQA9/History"];
     } else if ([args containsObject:@"historycheck"] || [args containsObject:@"historyload"]) {
         folder = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/HistoryQA2/History"];

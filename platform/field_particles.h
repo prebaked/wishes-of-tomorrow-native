@@ -34,12 +34,13 @@ static void field_particles(uint16_t *pixels, struct field_atmosphere air,
         int rising=air.air==AIR_EMBERS || air.air==AIR_MIST || air.air==AIR_DUST;
         unsigned lifetime=air.air==AIR_RAIN ? 40u : 150u+(seed%190u);
         unsigned age=(tick+(seed>>14))%lifetime;
-        float t=(float)age/(float)lifetime;
+        float t=((float)age-(between_frames && age ? 0.5f : 0.0f))/(float)lifetime;
         float phase=(float)(seed&255u)*0.02454f+t*6.28318f;
         float sway=sinf(phase);
         float h=firefly ? 15.0f+sway*7.0f : rising ? t*74.0f : (1.0f-t)*116.0f;
         float dx=(float)((((seed>>8)-(unsigned)camera_x)&511u))-256.0f;
         float dz=(float)((((seed>>19)-(unsigned)camera_z)&255u))-128.0f+28.0f;
+        dx-=field_dx; dz-=field_dz;
         if (air.air==AIR_RAIN) dx-=t*20.0f;
         else if (air.air==AIR_DUST) dx+=t*82.0f-40.0f;
         else dx+=sway*7.0f+(firefly ? 0.0f : t*19.0f);

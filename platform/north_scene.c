@@ -219,6 +219,21 @@ static uint16_t floor_at(struct scene *s,int x,int z)
     return s->border[(unsigned)v*s->bw+(unsigned)u];
 }
 
+/* Half steps only sample existing state. The real frame owns the
+ * simulation, random draws, cooldowns and field clock. */
+static int between_frames;
+static float field_dx,field_dz;
+int WishesBetweenFrames(void) { return between_frames; }
+#if defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) || defined(WISHES_TEST_ADAPTIVE)
+extern int wishes_want_midpoint(void);
+extern void wishes_submit_midpoint(const uint16_t *);
+#else
+static int wishes_want_midpoint(void) { return 0; }
+static void wishes_submit_midpoint(const uint16_t *pixels) { (void)pixels; }
+#endif
+extern unsigned frame_count(void) __attribute__((weak_import));
+extern uint16_t WishesVisibleLayout(int *,int *) __attribute__((weak_import));
+
 #include "field_light.h"
 #include "field_water.h"
 #include "field_particles.h"
@@ -246,18 +261,18 @@ static void diorama_ground(struct scene *s,unsigned tick,uint16_t *pixels)
         float d=DIORAMA_FOCAL*DIORAMA_SIN/ray_h;
         float dz,h,dx;
         diorama_unproject(0,y,d,&dx,&h,&dz);
-        int row=camera_z+(int)floorf(dz);
+        int row=camera_z+(int)floorf(dz+field_dz);
         for (int x=0;x<W;++x) {
             float ray=((float)x+0.5f-120.0f)/DIORAMA_FOCAL;
-            int wx=camera_x+(int)floorf(ray*d);
+            int wx=camera_x+(int)floorf(ray*d+field_dx);
             uint16_t material=floor_at(s,wx,row);
             int pos=y*W+x;
             solid_depth[pos]=d;
             if (material&0x8000u) {
                 float dw=d+3.0f/ray_h;
                 diorama_unproject(x,y,dw,&dx,&h,&dz);
-                wx=camera_x+(int)floorf(dx);
-                int wz=camera_z+(int)floorf(dz);
+                wx=camera_x+(int)floorf(dx+field_dx);
+                int wz=camera_z+(int)floorf(dz+field_dz);
                 uint16_t lower=floor_at(s,wx,wz);
                 if (lower&0x8000u) {
                     material=lower;
@@ -265,8 +280,14 @@ static void diorama_ground(struct scene *s,unsigned tick,uint16_t *pixels)
                     water[pos]=1;
                     water_depth[y]=dw;
                     unsigned wave=(unsigned)wx+tick/3u+(unsigned)(wz/4)%7u;
-                    if (wave%57u<9u && ((unsigned)wz+wave/20u)%19u==0)
-                        material=blend(material,0x7fff,3);
+                    int shine=wave%57u<9u && ((unsigned)wz+wave/20u)%19u==0;
+                    int strength=shine ? 3 : 0;
+                    if (between_frames && tick%3u==0) {
+                        --wave;
+                        int prior=wave%57u<9u && ((unsigned)wz+wave/20u)%19u==0;
+                        if (prior!=shine) strength=prior ? 1 : 2;
+                    }
+                    if (strength) material=blend(material,0x7fff,strength);
                 }
                 solid_depth[pos]=dw;
             }
@@ -281,7 +302,18 @@ int WishesWildProject(int x,int z,int *sx,int *sy)
 {
     if (!wild_scene) return 0;
     float height=(float)ground_level(wild_scene,x,z-5);
-    struct diorama_point p=diorama_project((float)(x-camera_x),height,(float)(z-camera_z));
+    /* The encounter renderer owns one pack slot. Reject jumps on
+     * respawn, then interpolate its world position before projection. */
+    static int last_x,last_z;
+    static unsigned last_tick;
+    float dx=(float)(x-camera_x)-field_dx, dz=(float)(z-camera_z)-field_dz;
+    if (between_frames && frame_count && frame_count()-last_tick==1u &&
+        abs(x-last_x)<=4 && abs(z-last_z)<=4) {
+        dx+=0.5f*(float)(last_x-x); dz+=0.5f*(float)(last_z-z);
+    } else if (!between_frames) {
+        last_x=x; last_z=z; last_tick=frame_count ? frame_count() : 0u;
+    }
+    struct diorama_point p=diorama_project(dx,height,dz);
     *sx=(int)floorf(p.x); *sy=(int)floorf(p.y);
     wild_depth=p.d-0.8f;
     return (int)(DIORAMA_FOCAL*256.0f/p.d);
@@ -301,16 +333,16 @@ static void diorama_frame(struct scene *s,unsigned tick,int fade,int colour,
     if (WishesAtmosphere) WishesAtmosphere(&air);
     float wind=0.0f;
     if (air.air==AIR_SNOW) {
-        float phase=(float)(tick%1440u)*0.004363323f;
+        float phase=((float)(tick%1440u)-0.5f*(float)between_frames)*0.004363323f;
         wind=0.90f*sinf(phase*5.0f)+0.28f*sinf(phase*11.0f);
     }
     diorama_ground(s,tick,pixels);
-    wishes_diorama_solids(s->solids,camera_x,camera_z,pixels,solid_depth,wind);
+    wishes_diorama_solids(s->solids,(float)camera_x+field_dx,(float)camera_z+field_dz,pixels,solid_depth,wind);
     for (int k=0;k<num_links;k++) {
         int x=camera_x-links[k].x,z=camera_z-links[k].z;
         struct scene *other=links[k].map;
         if (x>=-200 && x<(int)other->w+200 && z>=-160 && z<(int)other->h+160)
-            wishes_diorama_solids(other->solids,x,z,pixels,solid_depth,wind);
+            wishes_diorama_solids(other->solids,(float)x+field_dx,(float)z+field_dz,pixels,solid_depth,wind);
     }
     if (has_changes) {
         for(int y=0;y<H;y++) {
@@ -334,7 +366,7 @@ static void diorama_frame(struct scene *s,unsigned tick,int fade,int colour,
     if (has_water) reflect_banks(pixels,tick);
     smooth_silhouettes(pixels,air.air==AIR_STILL);
     static unsigned field_clock;
-    ++field_clock;
+    if (!between_frames) ++field_clock;
     draw_wildlife(s,pixels,field_clock,air.night,-1,camera_x,camera_z);
     for (int k=0;k<num_links;k++) {
         struct scene *neighbor=links[k].map;
@@ -358,7 +390,7 @@ static void diorama_frame(struct scene *s,unsigned tick,int fade,int colour,
         }
         float dx,height,dz;
         diorama_unproject(x,y,solid_depth[p],&dx,&height,&dz);
-        float wx=(float)camera_x+dx, wz=(float)camera_z+dz;
+        float wx=(float)camera_x+field_dx+dx, wz=(float)camera_z+field_dz+dz;
         int ix=(int)floorf(wx), iz=(int)floorf(wz);
         struct scene *receiver=map_at(s,&ix,&iz);
         wx=(float)ix+(wx-floorf(wx)); wz=(float)iz+(wz-floorf(wz));
@@ -373,6 +405,7 @@ static void diorama_frame(struct scene *s,unsigned tick,int fade,int colour,
     }
     /* Require sustained pressure before dropping the secondary particles.
      * Ignore map loading, SDL presentation and the game's speed settings. */
+    if (between_frames) return;
     uint64_t elapsed=SDL_GetPerformanceCounter()-start;
     uint64_t frequency=SDL_GetPerformanceFrequency();
     if (frequency && elapsed>frequency/100u && slow_frames<120u)
@@ -424,6 +457,29 @@ int WishesNorthScene(uint16_t *pixels)
         for(int id=0;id<128;id++)
             if (feet[id] && !support[id])
                 support[id]=ground_level(s,camera_x+(first_x[id]+foot_x[id])/2-120,camera_z+feet[id]-80-5);
+        /* Interpolate only consecutive, unlocked field frames in the same
+         * layout. Never interpolate through a menu, fade, warp or map seam. */
+        static unsigned previous_frame;
+        static int previous_map,previous_x,previous_z;
+        int cx,cz;
+        unsigned number=frame_count ? frame_count() : 0;
+        int clean=!fade && WishesVisibleLayout && WishesVisibleLayout(&cx,&cz)==active;
+        if (clean && previous_map==active && number-previous_frame==1u &&
+            abs(previous_x-camera_x)<=8 && abs(previous_z-camera_z)<=8 &&
+            wishes_want_midpoint()) {
+            static uint16_t middle[W*H];
+            field_dx=0.5f*(float)(previous_x-camera_x);
+            field_dz=0.5f*(float)(previous_z-camera_z);
+            between_frames=1;
+            diorama_frame(s,tick,fade,colour,middle,support);
+            between_frames=0;
+            field_dx=field_dz=0.0f;
+            wishes_submit_midpoint(middle);
+        }
+        previous_frame=number;
+        previous_map=clean ? active : 0;
+        previous_x=camera_x;
+        previous_z=camera_z;
         diorama_frame(s,tick,fade,colour,pixels,support);
         return 1;
     }

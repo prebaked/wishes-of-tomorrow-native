@@ -31,7 +31,7 @@ static void field_glow(uint16_t *pixels, int x, int y, int radius, float depth,
  * Project its actual pixel rather than the sprite's old top-left anchor. */
 static void street_light(uint16_t *pixels, int wx, int wz, int height, unsigned night, int red)
 {
-    float dx=(float)(wx-camera_x), dz=(float)(wz-camera_z);
+    float dx=(float)(wx-camera_x)-field_dx, dz=(float)(wz-camera_z)-field_dz;
     if (!night || fabsf(dx)>170 || fabsf(dz)>160) return;
     struct diorama_point p=diorama_project(dx,(float)height,dz);
     int x=(int)floorf(p.x), y=(int)floorf(p.y);
@@ -46,7 +46,7 @@ static void village_lights(uint16_t *pixels, unsigned night, unsigned tick)
 {
     static const int lamps[][2] = {{200,347},{328,347},{568,331},{264,171},{664,251}};
     for (unsigned i = 0; i < sizeof(lamps)/sizeof(*lamps); i++) {
-        float dx = (float)(lamps[i][0]-camera_x), dz = (float)(lamps[i][1]-camera_z);
+        float dx = (float)(lamps[i][0]-camera_x)-field_dx, dz = (float)(lamps[i][1]-camera_z)-field_dz;
         if (fabsf(dx)>190.0f || fabsf(dz)>155.0f) continue;
         struct diorama_point point = diorama_project(dx,40,dz-2.0f);
         int x=(int)point.x, y=(int)point.y;

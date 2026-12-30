@@ -370,14 +370,33 @@ static void habitat_pass(uint16_t *pixels,unsigned now,unsigned night,
     int z0=cz>205 ? (cz-205)/AREA_H*AREA_H : 0;
     for (int z=z0;z<m->h && z<=cz+245;z+=AREA_H) {
         for (int x=x0;x<m->w && x<=cx+300;x+=AREA_W) {
-            struct visit *v=area_for(m->region.key,x,z,now);
-            if (now-v->start>=v->duration+v->gap) schedule_visit(v,m,now,night);
+            struct visit *v=NULL;
+            if (between_frames) {
+                /* Look up without advancing time, touching eviction order,
+                 * or scheduling a random visitor before the game tick. */
+                for (unsigned n=0;n<CACHE_SIZE;n++) {
+                    struct visit *candidate=population+n;
+                    if (candidate->valid && candidate->key==m->region.key &&
+                        candidate->x==x && candidate->z==z) { v=candidate; break; }
+                }
+                if (!v) continue;
+            } else {
+                v=area_for(m->region.key,x,z,now);
+                if (now-v->start>=v->duration+v->gap) schedule_visit(v,m,now,night);
+            }
             unsigned age=now-v->start;
             if (age>=v->duration) continue;
             unsigned opacity=age<32 ? age : v->duration-age<32 ? v->duration-age : 32;
             for (unsigned i=0;i<v->count;++i) {
                 const struct patch *p=v->group+i;
                 struct sighting a=locate_visitor(p,age,night);
+                if (between_frames) {
+                    struct sighting next=locate_visitor(p,age+1u,night);
+                    a.x=(a.x+next.x)*0.5f-field_dx;
+                    a.z=(a.z+next.z)*0.5f-field_dz;
+                    a.h=(a.h+next.h)*0.5f;
+                    a.ground=(a.ground+next.ground)*0.5f;
+                }
                 a.opacity=opacity;
                 if (m->region.biome==REEF) a.submerged=0;
                 a.x-=(float)cx;

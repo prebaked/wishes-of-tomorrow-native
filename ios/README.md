@@ -1,4 +1,4 @@
-# iOS development overlay · build 22
+# iOS development overlay · build 23
 
 The pre-change source is on ios/xd-build11-snapshot. This snapshot targets the assembly at cb7845f. The root build describes the pinned dependencies. The artwork, generated assets, game, SDL, signatures, device configuration and profiles stay local. The upstream licenses and credits in the root README apply.
 
@@ -19,6 +19,16 @@ For isolated ARM64 Mac replays install a native SDL2 dylib in game/build and run
 ## Starting the game
 
 Wishes opens on the game title screen. Press Start or tap to reach the main menu. **Continue** opens your manual save. **Load Autosave** shows up to ten checkpoints, newest first, with the location and local time of each save. Use Up and Down to select, Left and Right to switch pages, A to load or B to go back. You can also tap an entry. Selecting a checkpoint returns directly to the field. A later in-game save commits the restored progress to your manual save.
+
+## Adaptive field rendering in build 23
+
+Normal gameplay runs at the original 59.73 Hz. On a high-refresh iPhone, unlocked exploration in the angled view can present a second image between consecutive game frames. The renderer samples camera and actor positions, wildlife, precipitation, wind and water between ticks. This allows about 119.46 presentations per second on a 120 Hz screen. Input, audio mixing, encounter logic, save history and the clock still advance once per game frame.
+
+Battles, menus, transitions, locked scenes, fast-forward and the original camera retain their existing timing. Low Power Mode, thermal pressure and missed deadlines can suspend intermediate frames. The display request recovers automatically when conditions improve. The renderer skips interpolation across layout changes and large jumps.
+
+The iOS link script builds an instrumented copy of the local SDL 2.32.10 Metal renderer in the output directory. Keep the SDL source tree and its generated Release headers alongside the static library. A Metal presentation handler counts drawables with a positive presentation time. The diagnostic log reports the game rate in `logic`, requested display rate in `request`, submitted frames per second in `submitted` and presented frames per second in `shown`. These values are averaged over about two seconds, so a sample can include a transition. The `extra` and `late` fields count intermediate presentations and missed opportunities in that interval.
+
+For device timing tests, the `refreshcheck` launch argument runs the same disposable inputs as `battlecheck` with a visible window and real-time pacing. Both the replay and its autosaves stay under `tmp/WishesQA9`. Ordinary launches use the player's normal save and checkpoint history.
 
 ## Wildlife size in build 22
 

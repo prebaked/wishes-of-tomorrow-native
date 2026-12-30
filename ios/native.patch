@@ -259,6 +259,23 @@
      run_visible_lines();
  #if defined(__APPLE__)
      extern void WishesPresentOverworld(uint16_t *pixels);
+--- a/platform/frame_pacer.c
++++ b/platform/frame_pacer.c
+@@ -120,3 +120,14 @@
+     state.unthrottled = false;
+     state.multiplier = FRAME_PACER_NORMAL_SPEED;
+ }
++
++/* Reserve a second presentation only inside the current simulation
++ * interval. Never change the accumulated deadline or fractional carry. */
++uint64_t wishes_display_slot(void)
++{
++    if (!state.initialised || state.unthrottled || state.multiplier!=FRAME_PACER_NORMAL_SPEED)
++        return 0;
++    uint32_t carry=state.remainder;
++    uint64_t period=frame_pacer_period_ticks(state.counter_hz,1,&carry);
++    return state.deadline+period;
++}
 --- a/platform/gba_memmap.h
 +++ b/platform/gba_memmap.h
 @@ -29,18 +29,18 @@
@@ -645,7 +662,7 @@
  #endif
 --- a/platform/north_scene.c
 +++ b/platform/north_scene.c
-@@ -524,3 +524,6 @@
+@@ -580,3 +580,6 @@
      if(raw) fwrite(pixels,sizeof(*pixels),W*H,raw);
  }
  #endif
@@ -717,7 +734,7 @@
      state.texture = SDL_CreateTexture(state.renderer, VIDEO_TEXTURE_FORMAT, SDL_TEXTUREACCESS_STREAMING,
                                        (int)VIDEO_WIDTH, (int)VIDEO_HEIGHT);
      if (state.texture == NULL)
-@@ -200,27 +200,84 @@
+@@ -200,31 +200,147 @@
      return 0;
  }
  
@@ -749,8 +766,64 @@
 +    return copy;
 +}
 +
++static int display_field(const uint16_t *);
++#if defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
++extern int wishes_refresh_available(void);
++extern void wishes_refresh_sample(int,int);
++extern uint64_t wishes_display_slot(void);
++static uint64_t final_target;
++static int extra_present, missed, presenting_extra;
++
++int wishes_want_midpoint(void)
++{
++    uint64_t deadline=wishes_display_slot();
++    if (!deadline || state.headless || !state.initialised || overlay_shown() ||
++        !wishes_refresh_available()) return 0;
++    uint64_t now=SDL_GetPerformanceCounter();
++    if (now+SDL_GetPerformanceFrequency()/100u>=deadline) {
++        missed=1;
++        return 0;
++    }
++    return 1;
++}
++
++void wishes_submit_midpoint(const uint16_t *image)
++{
++    uint64_t deadline=wishes_display_slot(), hz=SDL_GetPerformanceFrequency();
++    uint64_t now=SDL_GetPerformanceCounter();
++    if (now+hz/115u>=deadline) { missed=1; return; }
++    presenting_extra=1;
++    int result=display_field(image);
++    presenting_extra=0;
++    if (result!=0) { missed=1; return; }
++    extra_present=1;
++    final_target=now+hz/120u;
++    if (final_target>deadline-hz/500u) final_target=deadline-hz/500u;
++}
++#endif
++
  int video_present(const uint16_t *frame)
  {
++#if defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
++    /* The field pass runs before VBlank. Let VBlank and audio overlap
++     * the interval, then use only spare time for presentation spacing. */
++    if (extra_present) {
++        const uint64_t hz=SDL_GetPerformanceFrequency();
++        for (;;) {
++            uint64_t now=SDL_GetPerformanceCounter();
++            if (now>=final_target) break;
++            uint64_t left=final_target-now;
++            if (left>hz/500u) SDL_Delay((Uint32)(left*1000u/hz)-1u);
++        }
++    }
++    if (!state.headless) wishes_refresh_sample(extra_present,missed);
++    extra_present=missed=0;
++#endif
++    return display_field(frame);
++}
++
++static int display_field(const uint16_t *frame)
++{
 +    extern int padcheck;
 +    static unsigned preview_count;
 +    if (padcheck && ++preview_count==160) video_write_frame_ppm(frame,"Test/title.ppm");
@@ -804,7 +877,15 @@
      SDL_RenderPresent(state.renderer); /* returns void */
  #ifdef __APPLE__
      extern void WishesPresentationProbe(const uint16_t *);
-@@ -249,13 +306,32 @@
+-    WishesPresentationProbe(frame);
++#if defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
++    if (!presenting_extra)
++#endif
++        WishesPresentationProbe(frame);
+ #endif
+     return 0;
+ }
+@@ -249,13 +365,32 @@
      return (SDL_GetWindowFlags(state.window) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
  }
  
@@ -3961,6 +4042,17 @@
      for (int j=0;j<size;j++) {
          int iy=a->bottom-j*a->width/size, py=sy-j-bob;
          if (iy<0) break;
+@@ -373,6 +438,7 @@
+                 && (font_glyph_row(label[u/6],v) & (16>>(u%6)));
+             pixels[(y+138)*240+x+6]=ink?0x7fff:(x<3?0x37f0:0x28e6);
+         }
+-        notice--;
+-    }
+-}
++        extern int WishesBetweenFrames(void);
++        if (!WishesBetweenFrames()) notice--;
++    }
++}
 --- a/src/wild_encounter.c
 +++ b/src/wild_encounter.c
 @@ -746,7 +746,7 @@
