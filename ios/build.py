@@ -8,15 +8,17 @@ def run(a):
  output = P(obj)
  if obj.startswith('../out/p/'):
   sources = [P('platform') / obj[9:-2], P('../ios.h')]
+  if obj.endswith(('/north_scene.c.o','/voxel_actor.c.o','/diorama_actor.c.o')):
+   sources.extend([P('platform/voxel_actor.h'), P('platform/diorama.h')])
   if obj.endswith('/north_scene.c.o'):
    sources.extend(P('platform').glob('field_*.h'))
-   sources.append(P('platform/atmosphere.h'))
+   sources.extend([P('platform/atmosphere.h'), P('platform/voxel_actor.h')])
  elif '/macho/' in obj:
   sources = [P('../fix.py'), P('build/native64') / obj[13:]]
  else:
   sources = [P(obj[7:-2]+'.c'), P('../ios.h')]
   if sources[0] == P('src/field_camera.c'):
-   sources.append(P('platform/atmosphere.h'))
+   sources.extend([P('platform/atmosphere.h'), P('platform/voxel_actor.h')])
   if sources[0] == P('src/wild_encounter.c'):
    sources.append(P('src/visible.h'))
   if sources[0].exists() and 'WindowAttribute(' in sources[0].read_text(errors='replace'):

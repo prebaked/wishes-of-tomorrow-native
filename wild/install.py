@@ -224,3 +224,16 @@ insert('src/fieldmap.c','        gCamera.y = old_y - gSaveBlock1Ptr->pos.y;\n','
         WishesRebaseCamera(gCamera.x, gCamera.y);
 #endif
 ''', True)
+
+# Sprite classification for both voxel projections. Keep the original field untouched.
+insert('src/field_camera.c', '        flags[i] = sprite < MAX_SPRITES ? sprites[sprite] : 0;\n', '''        if (sprite < MAX_SPRITES && gSprites[sprite].inUse && gSprites[sprite].callback == UpdateLightSprite)
+            flags[i] = WISHES_LIGHT;
+''', True)
+insert('src/field_camera.c', '            sprites[object->spriteId] = WISHES_ACTOR | (object->noShadow ? 0 : WISHES_CAST_SHADOW);\n', '''        // The dining chairs in the starting house are seven world pixels high.
+        if (gMapHeader.mapLayoutId == LAYOUT_LITTLEROOT_TOWN_BRENDANS_HOUSE_1F
+            && object->spriteId < MAX_SPRITES && sprites[object->spriteId] && object->active
+            && !object->isPlayer && !object->invisible
+            && object->currentCoords.y == MAP_OFFSET+6
+            && (object->currentCoords.x == MAP_OFFSET || object->currentCoords.x == MAP_OFFSET+3))
+            sprites[object->spriteId] |= WISHES_SEATED;
+''', True)

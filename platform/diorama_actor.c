@@ -12,7 +12,7 @@ extern uint8_t gWishesPresentedSprite[OWNERS] __attribute__((weak_import));
 extern void WishesActorFlags(uint8_t *) __attribute__((weak_import));
 
 struct card {
-    int x0, y0, x1, y1, support, perch;
+    int x0, y0, x1, y1, support, perch, seated;
 };
 static int16_t light_height[LIGHT_H][LIGHT_W];
 
@@ -92,7 +92,7 @@ static void draw_card(int index, const struct card *c, const int *group, uint16_
     int y1 = (int)fminf((float)H, ceilf(base.y - 0.5f));
     /* Let the feet meet their surface. A small eye-space pull avoids
      * quantization stripes at the foot without piercing a wall in front. */
-    float d = base.d - 0.75f;
+    float d = base.d - (c->seated ? 8.0f : 0.75f);
     for (int y = y0; y < y1; y++) {
         int sy = c->y0 + (int)floorf(((float)y + 0.5f - top) / scale);
         if ((unsigned)sy >= H)
@@ -126,13 +126,13 @@ void wishes_diorama_actors(uint16_t *pixels, float *depth, int cx, int cz, const
     if (WishesActorFlags)
         WishesActorFlags(flags);
     for (int i = 0; i < GROUPS; i++)
-        cards[i] = (struct card){W, H, -1, -1, 0, 0};
+        cards[i] = (struct card){W, H, -1, -1, 0, 0, 0};
     for (int id = 0; id < OWNERS; id++)
         group[id] = flags[id] && gWishesPresentedSprite ? gWishesPresentedSprite[id] : OWNERS + id;
     for (int y = 0; y < H; y++)
         for (int x = 0; x < W; x++) {
             unsigned id = wishes_owner[y][x];
-            if (id >= OWNERS)
+            if (id >= OWNERS || (flags[id] & WISHES_LIGHT))
                 continue;
             struct card *c = &cards[group[id]];
             if (x < c->x0)
@@ -142,6 +142,10 @@ void wishes_diorama_actors(uint16_t *pixels, float *depth, int cx, int cz, const
             if (y < c->y0)
                 c->y0 = y;
             c->y1 = y;
+            if (flags[id] & WISHES_SEATED) {
+                c->seated=1;
+                c->support=7;
+            }
             if (group[id]==perched) c->perch=support[id];
             if (support[id] > c->support)
                 c->support = support[id];

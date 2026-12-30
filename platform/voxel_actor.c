@@ -96,9 +96,9 @@ void wishes_draw_voxel_actors(uint16_t *pixels, float *depth, int camera_z, cons
     for (int y = 0; y < H; ++y) {
         for (int x = 0; x < W; ++x) {
             unsigned id = wishes_owner[y][x];
-            if (id >= OAM_COUNT || wishes_layers[y][x] == 254)
+            if (id >= OAM_COUNT || (actor_flags[id] & WISHES_LIGHT) || wishes_layers[y][x] == 254)
                 continue;
-            int foot = feet[group[id]] + support[id];
+            int foot = feet[group[id]] + support[id] + ((actor_flags[id]&WISHES_SEATED) ? 14 : 0);
             float card_depth = (float)(origin_z + foot + 1);
             /* HUD masks and translucent effects are already resolved by
              * Emerald's PPU. Only genuine walking sprites get a 3D card. */
