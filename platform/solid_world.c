@@ -21,19 +21,44 @@ struct solid_world {
     int light_x, light_z, light_w, light_h;
     int16_t *light;
     const uint16_t *floor;
+    uint8_t *surface;
     unsigned w,h;
     struct box boxes[];
 };
 
 void wishes_free_solids(struct solid_world *world)
 {
-    if (world) free(world->light);
+    if (world) { free(world->light); free(world->surface); }
     free(world);
 }
 
 void wishes_bind_floor(struct solid_world *world,const uint16_t *floor,unsigned w,unsigned h)
 {
     if (world) { world->floor=floor; world->w=w; world->h=h; }
+}
+
+/* Build lazily for maps with ambient visitors. Heights come from the
+ * actual box footprints, including thin signs, lamps and sloping roofs. */
+const uint8_t *wishes_surface(struct solid_world *world)
+{
+    if (!world || !world->w || !world->h) return NULL;
+    if (world->surface) return world->surface;
+    uint8_t *surface=calloc((size_t)world->w*world->h,1);
+    if (!surface) return NULL;
+    for (unsigned i=0;i<world->count;++i) {
+        const struct box *b=world->boxes+i;
+        if (b->y1<=0) continue;
+        uint8_t top=b->y1>255 ? 255 : (uint8_t)b->y1;
+        int right=b->x1>(int)world->w ? (int)world->w : b->x1;
+        int front=b->z1>(int)world->h ? (int)world->h : b->z1;
+        for (int z=b->z0<0 ? 0 : b->z0;z<front;++z) {
+            uint8_t *row=surface+(unsigned)z*world->w;
+            for (int x=b->x0<0 ? 0 : b->x0;x<right;++x)
+                if (row[x]<top) row[x]=top;
+        }
+    }
+    world->surface=surface;
+    return surface;
 }
 
 static uint16_t sample_top(const struct solid_world *world, int x, int z)

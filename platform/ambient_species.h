@@ -10,7 +10,9 @@
     X(CUTIEFLY) X(WINGULL) X(MARILL) X(MAGBY) X(SANDILE) X(ARON) \
     X(ELEKID) X(JOLTIK) X(NOIBAT) X(MURKROW) X(PIDOVE) X(TYROGUE) \
     X(VULPIX_ALOLA) X(SANDSHREW_ALOLA) X(FOONGUS) X(CHINGLING) X(SNIVY) \
-    X(MUNCHLAX) X(HELIOPTILE) X(ROCKRUFF) X(SHINX) X(PSYDUCK)
+    X(MUNCHLAX) X(HELIOPTILE) X(ROCKRUFF) X(SHINX) X(PSYDUCK) \
+    X(HORSEA) X(CHINCHOU) X(FINNEON) X(MANTYKE) X(WOOPER) X(ZUBAT) \
+    X(ROGGENROLA) X(DUSKULL) X(PHANTUMP) X(LITWICK)
 #define FIELD_KIND(name) FAUNA_##name,
 enum field_kind { FIELD_COMPANIONS(FIELD_KIND) FAUNA_COUNT };
 #undef FIELD_KIND
@@ -25,4 +27,20 @@ struct field_art {
     struct field_pose pose[3][2]; /* front, left and right */
 };
 const struct field_art *WishesAmbientArt(enum field_kind kind);
+
+enum biome {
+    SHELTER, VILLAGE, METROPOLIS, MEADOW, WOODS, GARDEN, SNOWFIELD, PINES,
+    FROZEN, SUMMIT, CAVERN, ASH, DUNES, COAST, REEF, BEYOND, SHRINE, TRAINING,
+    BIOME_COUNT
+};
+enum site_flag { FORBIDDEN=1, OBSTACLE=2, POOL=4, GREEN=8, FROST=16, SAND=32 };
+struct field_region {
+    unsigned key;
+    enum biome biome;
+    const void *header;
+    int storm;
+};
+struct field_region WishesRegion(int link);
+unsigned WishesSite(const struct field_region *, int, int);
+uint64_t WishesResidents(unsigned key, unsigned night);
 #endif

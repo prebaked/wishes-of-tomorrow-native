@@ -6,6 +6,7 @@ struct solid_world;
 struct solid_world *wishes_read_solids(const char *root, int layout);
 void wishes_free_solids(struct solid_world *);
 void wishes_bind_floor(struct solid_world *,const uint16_t *,unsigned,unsigned);
+const uint8_t *wishes_surface(struct solid_world *);
 void wishes_draw_solids(const struct solid_world *world, int camera_x, int camera_z,
                         int z_offset, uint16_t *colour, float *depth);
 void wishes_sunlight(const struct solid_world *,int,int,int,uint16_t *,const float *);

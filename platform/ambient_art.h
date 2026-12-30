@@ -15,11 +15,12 @@ static unsigned AmbientIndex(const u8 *sheet, unsigned side, unsigned x, unsigne
     return (sheet[32*tile + 4*(y%8) + (x%8)/2] >> (4*(x%2))) & 15;
 }
 
+#define FIELD_ID(name) SPECIES_##name,
+static const u16 ambientIds[] = { FIELD_COMPANIONS(FIELD_ID) };
+#undef FIELD_ID
+
 const struct field_art *WishesAmbientArt(enum field_kind kind)
 {
-#define FIELD_ID(name) SPECIES_##name,
-    static const u16 ids[] = { FIELD_COMPANIONS(FIELD_ID) };
-#undef FIELD_ID
     static struct field_art cache[FAUNA_COUNT];
     static u8 loaded[FAUNA_COUNT];
     static u32 sheet[6144];
@@ -27,7 +28,7 @@ const struct field_art *WishesAmbientArt(enum field_kind kind)
     struct field_art *art = &cache[kind];
     if (loaded[kind]) return loaded[kind] == 1 ? art : NULL;
     loaded[kind] = 2;
-    const struct SpeciesInfo *info = &gSpeciesInfo[ids[kind]];
+    const struct SpeciesInfo *info = &gSpeciesInfo[ambientIds[kind]];
     const struct ObjectEventGraphicsInfo *gfx = &info->overworldData;
     unsigned side = gfx->width;
     if (!info->overworldPalette || !gfx->anims || !gfx->images || !gfx->images->data

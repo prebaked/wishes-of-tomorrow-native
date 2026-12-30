@@ -273,3 +273,7 @@ insert('src/field_camera.c', '/* The authored Taillow stands', '''u16 WishesChar
 
 # Ambient scenery shares only the read-only follower graphics.
 insert('src/field_camera.c', '#include "../platform/atmosphere.h"', '#include "../platform/ambient_art.h"\n')
+
+# Preserve connection identity when different areas share a mesh.
+insert('src/field_camera.c', 'int WishesTileChanged(int x, int z)', '#include "../platform/ambient_map.h"\n\n')
+insert('src/field_camera.c', '        out[count*3]=other->mapLayoutId;', '        AmbientLink(count,link,other);\n')
