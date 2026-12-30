@@ -35,7 +35,7 @@ const struct field_art *WishesAmbientArt(enum field_kind kind)
     art.palette[1]=0x7fff;
     for (unsigned d=0;d<3;++d) for (unsigned step=0;step<2;++step) {
         struct field_pose *p=&art.pose[d][step];
-        p->width=p->height=6;
+        p->width=p->height=20;
         memset(p->texels,1,sizeof(p->texels));
     }
     return &art;
@@ -185,7 +185,11 @@ int main(void)
     assert(!changed());
     reset(480);
     paint_visitor(pixels,&bird,pose,60,256);
-    assert(changed()>0 && changed()<500);
+    /* A 20px source at the camera target now occupies 10x10, with
+     * the same baseline as before. The contact shadow is seven wide. */
+    assert(changed()==107);
+    assert(pixels[70*W+115] && pixels[79*W+124]);
+    assert(!pixels[69*W+115] && !pixels[79*W+125]);
     memcpy(first,pixels,sizeof(first));
     reset(480);
     paint_visitor(pixels,&bird,pose,60,256);
@@ -195,6 +199,11 @@ int main(void)
     paint_visitor(pixels,&bird,pose,60,256);
     assert(!changed());
     memset(wishes_layers,0,sizeof(wishes_layers));
+    bird.action=SWIM;
+    pose.submerged=8;
+    reset(480);
+    paint_visitor(pixels,&bird,pose,60,0);
+    assert(pixels[75*W+120] && !pixels[74*W+120]);
     active=54;
     camera_x=camera_z=0;
     reset(420);

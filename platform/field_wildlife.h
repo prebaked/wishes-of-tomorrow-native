@@ -117,6 +117,27 @@ static struct sighting locate_visitor(const struct patch *v, unsigned tick,
     return (struct sighting){x,z,base+altitude,ground,face,step,opacity,submerged};
 }
 
+/* At this size a single sample can erase both eyes or a thin wing.
+ * Blend the center with four nearby texels, ignoring transparent ink. */
+static unsigned visitor_ink(const struct field_art *art,const struct field_pose *p,
+                            int i,int j,int w,int h)
+{
+    int sx=(2*i+1)*p->width/(2*w), sy=(2*j+1)*p->height/(2*h);
+    unsigned center=p->texels[sy][sx];
+    unsigned count=center ? 2u : 0u;
+    unsigned c=art->palette[center];
+    unsigned r=(c&31u)*count, g=((c>>5)&31u)*count, b=((c>>10)&31u)*count;
+    for (int y=1;y<=3;y+=2) for (int x=1;x<=3;x+=2) {
+        unsigned ink=p->texels[(4*j+y)*p->height/(4*h)][(4*i+x)*p->width/(4*w)];
+        if (!ink) continue;
+        c=art->palette[ink];
+        r+=c&31u; g+=(c>>5)&31u; b+=(c>>10)&31u;
+        ++count;
+    }
+    if (count<2) return 0;
+    return 0x8000u | (r/count) | ((g/count)<<5) | ((b/count)<<10);
+}
+
 static void paint_visitor(uint16_t *pixels, const struct patch *v, struct sighting a,
                            unsigned tick, unsigned night)
 {
@@ -128,7 +149,10 @@ static void paint_visitor(uint16_t *pixels, const struct patch *v, struct sighti
     const struct field_pose *p=&art->pose[a.face][a.step];
     int size=p->width>p->height ? p->width : p->height;
     if (!size) return;
-    float scale=fminf(0.84f,13.0f/(float)size)*DIORAMA_FOCAL/pt.d;
+    /* Keep ambient silhouettes at three quarters of their former size.
+     * Scale around the feet so a perch or waterline stays in place. */
+    const float miniature=0.75f;
+    float scale=miniature*fminf(0.84f,13.0f/(float)size)*DIORAMA_FOCAL/pt.d;
     int w=(int)roundf(scale*(float)p->width), h=(int)roundf(scale*(float)p->height);
     if (!w || !h) return;
     struct diorama_point foot=diorama_project(a.x,a.ground,a.z);
@@ -136,36 +160,35 @@ static void paint_visitor(uint16_t *pixels, const struct patch *v, struct sighti
     unsigned dim=(unsigned)fminf(7.0f,(a.h-a.ground)*0.11f);
     int swim=v->action==SWIM && a.submerged;
     if (swim) {
-        int r=4+(int)(tick/8u%6u);
+        int r=3+(int)(tick/10u%5u);
         for (int i=-r;i<=r;++i) {
             int j=i*i<r*r/2 ? 2 : 1;
-            speck(pixels,mid+i,base+j,foot.d-5,0x7ffb,(unsigned)(11-r)*a.opacity/32u);
-            speck(pixels,mid+i,base-j,foot.d-5,0x7ffb,(unsigned)(11-r)*a.opacity/32u);
+            speck(pixels,mid+i,base+j,foot.d-5,0x7ffb,(unsigned)(9-r)*a.opacity/32u);
+            speck(pixels,mid+i,base-j,foot.d-5,0x7ffb,(unsigned)(9-r)*a.opacity/32u);
         }
     } else {
-        for (int i=-4;i<=4;++i)
+        for (int i=-3;i<=3;++i)
             speck(pixels,mid+i,base,foot.d-3,0x1c64,
-                  (12u-dim)*(5u-(unsigned)abs(i))*a.opacity/160u);
+                  (12u-dim)*(4u-(unsigned)abs(i))*a.opacity/128u);
     }
     if (v->kind==FAUNA_MAGBY || v->kind==FAUNA_CHINGLING || v->kind==FAUNA_CHINCHOU) {
         unsigned strength=night*a.opacity/(32u*34u);
-        for (int j=-8;j<=8;j++) for (int i=-8;i<=8;i++) {
-            int f=64-j*j-i*i;
-            if (f>0) speck(pixels,x+i,y-4+j,pt.d-4,
+        for (int j=-6;j<=6;j++) for (int i=-6;i<=6;i++) {
+            int f=36-j*j-i*i;
+            if (f>0) speck(pixels,x+i,y-3+j,pt.d-4,
                            v->kind==FAUNA_MAGBY ? 0x0d9f : 0x57ff,
-                           strength*(unsigned)f/64u);
+                           strength*(unsigned)f/36u);
         }
     }
     /* Sample the tight nontransparent frame, keeping outlines intact.
      * Test geometry per pixel. Actors, encounters and HUD draw afterwards. */
-    int cut=(int)a.submerged;
+    int cut=(int)roundf(miniature*(float)a.submerged);
+    if (swim && cut>h/2) cut=h/2;
     for (int j=0;j<h-cut;++j) {
-        int sy=(2*j+1)*p->height/(2*h);
         for (int i=0;i<w;++i) {
-            int sx=(2*i+1)*p->width/(2*w);
-            unsigned ink=p->texels[sy][sx];
+            unsigned ink=visitor_ink(art,p,i,j,w,h);
             if (!ink) continue;
-            uint16_t c=field_mix(art->palette[ink],0x3825,night/47u);
+            uint16_t c=field_mix(ink&0x7fffu,0x3825,night/47u);
             speck(pixels,x+i-w/2,y-h+cut+j,pt.d-2.0f,c,a.opacity);
         }
     }

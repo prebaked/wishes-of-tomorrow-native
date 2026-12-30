@@ -1,4 +1,4 @@
-# iOS development overlay · build 21
+# iOS development overlay · build 22
 
 The pre-change source is on ios/xd-build11-snapshot. This snapshot targets the assembly at cb7845f. The root build describes the pinned dependencies. The artwork, generated assets, game, SDL, signatures, device configuration and profiles stay local. The upstream licenses and credits in the root README apply.
 
@@ -19,6 +19,10 @@ For isolated ARM64 Mac replays install a native SDL2 dylib in game/build and run
 ## Starting the game
 
 Wishes opens on the game title screen. Press Start or tap to reach the main menu. **Continue** opens your manual save. **Load Autosave** shows up to ten checkpoints, newest first, with the location and local time of each save. Use Up and Down to select, Left and Right to switch pages, A to load or B to go back. You can also tap an entry. Selecting a checkpoint returns directly to the field. A later in-game save commits the restored progress to your manual save.
+
+## Wildlife size in build 22
+
+Decorative visitors use 75% of their previous scale. Shadows, glows, ripples and waterline clipping follow the smaller silhouettes. The player, story actors and encounter Pokémon retain their original sizes.
 
 ## Random wildlife in build 21
 
