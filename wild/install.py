@@ -270,3 +270,6 @@ insert('src/field_camera.c', '/* The authored Taillow stands', '''u16 WishesChar
 }
 
 ''')
+
+# Ambient scenery shares only the read-only follower graphics.
+insert('src/field_camera.c', '#include "../platform/atmosphere.h"', '#include "../platform/ambient_art.h"\n')
