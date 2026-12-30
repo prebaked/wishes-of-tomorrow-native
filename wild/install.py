@@ -209,3 +209,18 @@ void WishesAtmosphere(struct field_atmosphere *out)
 }
 
 ''')
+
+# Connection loads run before the next VBlank latches the new scroll.
+# Carry the previous frame's origin across the same translation as the actors.
+insert('src/field_camera.c','void WishesCameraCenter(int *, int *);', '''void WishesRebaseCamera(int dx, int dy)
+{
+    presentedCameraX -= dx * 16;
+    presentedCameraY -= dy * 16;
+}
+
+''')
+insert('src/fieldmap.c','        gCamera.y = old_y - gSaveBlock1Ptr->pos.y;\n','''#if PLATFORM_NATIVE
+        extern void WishesRebaseCamera(int, int);
+        WishesRebaseCamera(gCamera.x, gCamera.y);
+#endif
+''', True)
