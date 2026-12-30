@@ -1,0 +1,87 @@
+/* Run without a game, GPU, or save. See ios/README.md. */
+#include <assert.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "../../platform/atmosphere.h"
+#include "../../platform/diorama.h"
+
+enum { W=240, H=160 };
+static int camera_x, camera_z;
+static uint8_t wishes_layers[H][W];
+static uint16_t pixels[W*H], first[W*H];
+static float solid_depth[W*H];
+#include "../../platform/field_light.h"
+#include "../../platform/field_water.h"
+#include "../../platform/field_particles.h"
+
+static void reset(float depth)
+{
+    memset(pixels,0,sizeof(pixels));
+    for (int i=0;i<W*H;i++) solid_depth[i]=depth;
+}
+
+static int changed(void)
+{
+    int count=0;
+    for (int i=0;i<W*H;i++) count+=pixels[i]!=0;
+    return count;
+}
+
+static void check_particles(void)
+{
+    for (int kind=AIR_CLEAR; kind<=AIR_MIST; ++kind) {
+        struct field_atmosphere air={(enum air_kind)kind,0,0};
+        reset(600);
+        field_particles(pixels,air,420,0);
+        int full=changed();
+        assert(full>0);
+        memcpy(first,pixels,sizeof(first));
+        reset(600);
+        field_particles(pixels,air,420,0);
+        assert(!memcmp(first,pixels,sizeof(first)));
+        reset(600);
+        field_particles(pixels,air,420,1);
+        assert(changed()<=full);
+        reset(1);
+        field_particles(pixels,air,420,0);
+        assert(!changed());
+        for (int i=0; i<180; ++i) {
+            camera_x=i*7-180;
+            camera_z=i*3-97;
+            air.night=(unsigned)i*256u/180u;
+            reset(480);
+            field_particles(pixels,air,~0u-(unsigned)i,i&1);
+            for (int j=0; j<W*H; ++j) assert(pixels[j]<=0x7fff);
+        }
+        camera_x=camera_z=0;
+    }
+}
+
+int main(void)
+{
+    for (unsigned i=0; i<32768; ++i) {
+        assert(field_mix(i,0,0)==i);
+        assert(field_mix(0,i,32)==i);
+        assert(field_mix(i,i,17)==i);
+    }
+    reset(420);
+    struct field_atmosphere inside={0};
+    light_terrain(pixels,inside,0);
+    field_particles(pixels,inside,0,0);
+    assert(!changed());
+    check_particles();
+    reset(400);
+    has_water=1;
+    water[2*W]=1;
+    water_depth[2]=400;
+    pixels[0]=0x7fff;
+    reflect_banks(pixels,16);
+    assert(pixels[2*W]!=0);
+    pixels[2*W]=0;
+    solid_depth[2*W]=360;
+    reflect_banks(pixels,16);
+    assert(!pixels[2*W]);
+    puts("Atmosphere checks passed");
+}
