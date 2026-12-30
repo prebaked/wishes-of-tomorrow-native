@@ -285,13 +285,20 @@ static void diorama_frame(struct scene *s,unsigned tick,int fade,int colour,
 {
     static unsigned slow_frames;
     uint64_t start=SDL_GetPerformanceCounter();
+    struct field_atmosphere air = {0};
+    if (WishesAtmosphere) WishesAtmosphere(&air);
+    float wind=0.0f;
+    if (air.air==AIR_SNOW) {
+        float phase=(float)(tick%1440u)*0.004363323f;
+        wind=0.90f*sinf(phase*5.0f)+0.28f*sinf(phase*11.0f);
+    }
     diorama_ground(s,tick,pixels);
-    wishes_diorama_solids(s->solids,camera_x,camera_z,pixels,solid_depth);
+    wishes_diorama_solids(s->solids,camera_x,camera_z,pixels,solid_depth,wind);
     for (int k=0;k<num_links;k++) {
         int x=camera_x-links[k].x,z=camera_z-links[k].z;
         struct scene *other=links[k].map;
         if (x>=-200 && x<(int)other->w+200 && z>=-160 && z<(int)other->h+160)
-            wishes_diorama_solids(other->solids,x,z,pixels,solid_depth);
+            wishes_diorama_solids(other->solids,x,z,pixels,solid_depth,wind);
     }
     if (has_changes) {
         for(int y=0;y<H;y++) {
@@ -311,8 +318,6 @@ static void diorama_frame(struct scene *s,unsigned tick,int fade,int colour,
             }
         }
     }
-    struct field_atmosphere air = {0};
-    if (WishesAtmosphere) WishesAtmosphere(&air);
     light_terrain(pixels,air,tick);
     if (has_water) reflect_banks(pixels,tick);
     field_particles(pixels,air,tick,slow_frames>=24u);

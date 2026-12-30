@@ -210,8 +210,22 @@ static inline int pixel_edge(float coord)
  * distance is linear in world Z and elevation. Intersect the ray with
  * the Z and height slabs once per row, then clip X for each covered
  * pixel. The closest ray entry identifies the actual colored box face. */
+/* The WVO1 cache predates semantic material tags. Match only the raised
+ * needle and snow clusters authored by MapModel.tree, including its tip.
+ * Walls, ground, trunk and the collision map stay fixed. */
+static float crown_flex(const struct box *b)
+{
+    if (b->y0<18 || b->y1>56) return 0;
+    int width=b->x1-b->x0, length=b->z1-b->z0;
+    if (width==3 && length==3 && b->top==0x7bbd && b->front==0x7799) return 1;
+    if (width!=2 || length!=2 || b->y1-b->y0>4) return 0;
+    if (b->top!=0x7bbd && b->top!=0x7799 && b->top!=0x6f35 && b->top!=0x72cf)
+        return 0;
+    return (float)(b->y0-18)/34.0f;
+}
+
 void wishes_diorama_solids(const struct solid_world *world,int cx,int cz,
-                           uint16_t *pixels,float *depth)
+                           uint16_t *pixels,float *depth,float wind)
 {
     if (!world) return;
     const float eye_h=DIORAMA_FOCAL*DIORAMA_SIN;
@@ -228,6 +242,11 @@ void wishes_diorama_solids(const struct solid_world *world,int cx,int cz,
         float l=(float)(b->x0-cx), r=(float)(b->x1-cx);
         float back=(float)(b->z0-cz), front=(float)(b->z1-cz);
         if (r< -310.0f || l>310.0f || back>135.0f || front< -310.0f) continue;
+        if (wind!=0.0f) {
+            float sway=wind*crown_flex(b);
+            l+=sway;
+            r+=sway;
+        }
         float lo=(float)b->y0, hi=(float)b->y1;
         float maxd=DIORAMA_FOCAL-DIORAMA_COS/DIORAMA_SIN*back-DIORAMA_SIN*lo;
         float mind=DIORAMA_FOCAL-DIORAMA_COS/DIORAMA_SIN*front-DIORAMA_SIN*hi;
