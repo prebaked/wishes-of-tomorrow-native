@@ -220,6 +220,7 @@ static uint16_t floor_at(struct scene *s,int x,int z)
 
 #include "field_light.h"
 #include "field_water.h"
+#include "field_particles.h"
 
 /* Ground is sampled at the ray-plane intersection across the entire map.
  * The full terrain texture includes the material under each modeled prop. */
@@ -282,6 +283,8 @@ int WishesWildExposed(int x,int y)
 static void diorama_frame(struct scene *s,unsigned tick,int fade,int colour,
                            uint16_t *pixels,const int support[128])
 {
+    static unsigned slow_frames;
+    uint64_t start=SDL_GetPerformanceCounter();
     diorama_ground(s,tick,pixels);
     wishes_diorama_solids(s->solids,camera_x,camera_z,pixels,solid_depth);
     for (int k=0;k<num_links;k++) {
@@ -312,6 +315,7 @@ static void diorama_frame(struct scene *s,unsigned tick,int fade,int colour,
     if (WishesAtmosphere) WishesAtmosphere(&air);
     light_terrain(pixels,air,tick);
     if (has_water) reflect_banks(pixels,tick);
+    field_particles(pixels,air,tick,slow_frames>=24u);
     wishes_diorama_actors(pixels,solid_depth,camera_x,camera_z,support);
     extern void WishesWildDraw(uint16_t *,int,int,const int16_t *,int,int) __attribute__((weak_import));
     if (WishesWildDraw && !fade) {
@@ -340,6 +344,14 @@ static void diorama_frame(struct scene *s,unsigned tick,int fade,int colour,
         }
         pixels[p]=fade?blend((uint16_t)c,colour,fade):(uint16_t)c;
     }
+    /* Require sustained pressure before dropping the secondary particles.
+     * Ignore map loading, SDL presentation and the game's speed settings. */
+    uint64_t elapsed=SDL_GetPerformanceCounter()-start;
+    uint64_t frequency=SDL_GetPerformanceFrequency();
+    if (frequency && elapsed>frequency/100u && slow_frames<120u)
+        slow_frames+=3u;
+    else if (slow_frames && elapsed<frequency/140u)
+        --slow_frames;
 }
 
 int WishesNorthScene(uint16_t *pixels)
