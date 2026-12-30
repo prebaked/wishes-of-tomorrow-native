@@ -251,14 +251,26 @@
      frame.save_pending = false;
      return 0;
  }
-@@ -405,6 +427,7 @@
+@@ -405,7 +427,19 @@
      }
      if (frame.exit_requested)
          return FRAME_EXIT;
 +    wishes_trace_frame();
++#if defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) || defined(WISHES_TEST_ADAPTIVE)
++    extern int wishes_battle_active(void), wishes_want_midpoint(void);
++    extern void wishes_submit_midpoint(const uint16_t *);
++    extern uint16_t *ppu_battle_begin(bool);
++    bool battle = !frame.config.skip_drawing && wishes_battle_active() && wishes_want_midpoint();
++    uint16_t *middle = ppu_battle_begin(battle);
++#endif
      run_visible_lines();
++#if defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) || defined(WISHES_TEST_ADAPTIVE)
++    if (middle)
++        wishes_submit_midpoint(middle);
++#endif
  #if defined(__APPLE__)
      extern void WishesPresentOverworld(uint16_t *pixels);
+     if (!frame.config.skip_drawing)
 --- a/platform/frame_pacer.c
 +++ b/platform/frame_pacer.c
 @@ -120,3 +120,14 @@
@@ -276,6 +288,192 @@
 +    uint64_t period=frame_pacer_period_ticks(state.counter_hz,1,&carry);
 +    return state.deadline+period;
 +}
+--- a/platform/ppu.c
++++ b/platform/ppu.c
+@@ -216,6 +216,6 @@
+ uint8_t wishes_layers[PPU_SCREEN_HEIGHT][PPU_SCREEN_WIDTH];
+-static int draw_line(const struct ppu_regs *regs, uint16_t line, uint16_t out[PPU_SCREEN_WIDTH])
+-{
+-    memset(wishes_owner[line], 255, PPU_SCREEN_WIDTH);
+-    memset(wishes_layers[line], 255, PPU_SCREEN_WIDTH);
++static int draw_line(const struct ppu_regs *regs, uint16_t line, uint16_t out[PPU_SCREEN_WIDTH], unsigned phase)
++{
++    if (!phase) memset(wishes_owner[line], 255, PPU_SCREEN_WIDTH);
++    if (!phase) memset(wishes_layers[line], 255, PPU_SCREEN_WIDTH);
+     if (regs->dispcnt & PPU_DISPCNT_FORCED_BLANK) {
+@@ -232,3 +232,3 @@
+     if (regs->dispcnt & PPU_DISPCNT_OBJ_ON)
+-        ppu_obj_render_line(regs, line, &layers.obj);
++        ppu_obj_sample(regs, line, &layers.obj, phase);
+     else
+@@ -239,2 +239,6 @@
+         const struct ppu_pixel_targets targets = dot_targets(&layers, x, backdrop);
++        if (phase) {
++            out[x] = ppu_blend_pixel(regs, &targets, (layers.window[x] & PPU_WINDOW_EFFECTS_ENABLE) != 0);
++            continue;
++        }
+         wishes_background[line][x] = backdrop;
+@@ -262,3 +266,60 @@
+ }
+-
++
++/* Only rasterize an extra image. Each scanline still has one register
++ * latch, one affine step, and one HBlank. No PPU or game writes in between. */
++static uint16_t middle[PPU_SCREEN_WIDTH * PPU_SCREEN_HEIGHT];
++static struct ppu_regs previous_line[PPU_SCREEN_HEIGHT];
++static bool recording, continuous;
++
++uint16_t *ppu_battle_begin(bool ready)
++{
++    continuous = ready && recording;
++    recording = ready;
++    return continuous ? middle : NULL;
++}
++
++static void scroll_samples(uint16_t last, uint16_t *left, uint16_t *right)
++{
++    int d = ((*left - last + 256) & 511) - 256;
++    if (d < -24 || d > 24) return;
++    *right = (uint16_t)((*left - d/2) & 511);
++    *left = (uint16_t)((last + d/2) & 511);
++}
++
++static void battle_line(const struct ppu_regs *regs, uint16_t line, const uint16_t *primary)
++{
++    static unsigned samples;
++    if (!line) samples = ppu_battle_objects(continuous);
++    const struct ppu_regs old = previous_line[line];
++    previous_line[line] = *regs;
++    if (!continuous) return;
++    uint16_t *dst = middle + line * PPU_SCREEN_WIDTH;
++    if (old.dispcnt != regs->dispcnt || (regs->dispcnt & PPU_DISPCNT_FORCED_BLANK)) {
++        memcpy(dst, primary, PPU_SCREEN_WIDTH * sizeof(*dst));
++        return;
++    }
++    struct ppu_regs a = *regs, b = *regs;
++    bool second = samples == 2, moving = samples != 0;
++    /* BG0 is text. Preserve per-line waves and keep the current window,
++     * blend, tile and palette state in both spatial samples. */
++    for (unsigned i = 1; i < PPU_BG_COUNT; ++i) {
++        if (old.bgcnt[i] != a.bgcnt[i] || !(a.dispcnt & (PPU_DISPCNT_BG0_ON << i))) continue;
++        scroll_samples(old.hofs[i], &a.hofs[i], &b.hofs[i]);
++        scroll_samples(old.vofs[i], &a.vofs[i], &b.vofs[i]);
++        if (a.hofs[i] != regs->hofs[i] || a.vofs[i] != regs->vofs[i]) moving = true;
++        if (a.hofs[i] != b.hofs[i] || a.vofs[i] != b.vofs[i]) second = true;
++    }
++    if (!moving && !second) {
++        memcpy(dst, primary, PPU_SCREEN_WIDTH * sizeof(*dst));
++        return;
++    }
++    draw_line(&a, line, dst, 1);
++    if (second) {
++        uint16_t other[PPU_SCREEN_WIDTH];
++        draw_line(&b, line, other, 2);
++        for (unsigned x = 0; x < PPU_SCREEN_WIDTH; ++x)
++            dst[x] = (uint16_t)((dst[x] & other[x]) + (((dst[x] ^ other[x]) & 0x7bdeu) >> 1));
++    }
++}
++
+ /* ---- the interface ---- */
+@@ -297,3 +358,4 @@
+         ppu_affine_reference_pick_up_writes(&ppu.reference[i], &regs.affine[i]);
+-    const int status = draw_line(&regs, line, out);
++    const int status = draw_line(&regs, line, out, 0);
++    if (recording) battle_line(&regs, line, out);
+     /* GBATEK: the internal registers "are then incremented by dmx and dmy
+--- a/platform/ppu_obj.c
++++ b/platform/ppu_obj.c
+@@ -205,5 +205,55 @@
+ }
+-
++
++/* Snapshot decoded sprites once at the first visible scanline. Never write
++ * back to OAM. For a half-pixel displacement, sample the two adjacent positions
++ * using the same current art, palette, priority and window. */
++struct pose {
++    struct obj sprite;
++    bool visible;
++    uint8_t identity;
++};
++static struct pose previous[OAM_OBJ_COUNT], sample[2][OAM_OBJ_COUNT];
++
++static bool nearby(int32_t a, int32_t b, int32_t limit)
++{
++    return a - b >= -limit && a - b <= limit;
++}
++
++unsigned ppu_battle_objects(bool continuous)
++{
++    extern uint8_t gWishesPresentedSprite[OAM_OBJ_COUNT];
++    unsigned samples = 0;
++    for (uint32_t i = 0; i < OAM_OBJ_COUNT; ++i) {
++        struct pose old = previous[i], now = {0};
++        now.identity = gWishesPresentedSprite[i];
++        now.visible = read_obj(i, &now.sprite);
++        previous[i] = sample[0][i] = sample[1][i] = now;
++        const struct obj *a = &old.sprite, *b = &now.sprite;
++        if (!continuous || !old.visible || !now.visible || old.identity != now.identity ||
++            ((a->attr0 ^ b->attr0) & ~ATTR0_Y_MASK) ||
++            ((a->attr1 ^ b->attr1) & ~ATTR1_X_MASK) || a->attr2 != b->attr2 ||
++            !nearby(a->x, b->x, 24) || !nearby(a->y, b->y, 24))
++            continue;
++        int dx = b->x - a->x, dy = b->y - a->y;
++        if (dx % 2 || dy % 2) samples = 2;
++        else if (!samples && (dx || dy || a->pa != b->pa || a->pb != b->pb ||
++                              a->pc != b->pc || a->pd != b->pd)) samples = 1;
++        for (unsigned k = 0; k < 2; ++k) {
++            struct obj *s = &sample[k][i].sprite;
++            s->x = k ? b->x - dx/2 : a->x + dx/2;
++            s->y = k ? b->y - dy/2 : a->y + dy/2;
++            if (b->affine && nearby(a->pa,b->pa,128) && nearby(a->pb,b->pb,128) &&
++                nearby(a->pc,b->pc,128) && nearby(a->pd,b->pd,128)) {
++                s->pa = (a->pa + b->pa)/2;
++                s->pb = (a->pb + b->pb)/2;
++                s->pc = (a->pc + b->pc)/2;
++                s->pd = (a->pd + b->pd)/2;
++            }
++        }
++    }
++    return samples;
++}
++
+ /* The OBJs on line, in OAM order, cut by the cycle budget. Returns how many. */
+-static unsigned collect_line_objs(uint16_t dispcnt, uint16_t line, struct line_obj list[OAM_OBJ_COUNT])
++static unsigned collect_line_objs(uint16_t dispcnt, uint16_t line, struct line_obj list[OAM_OBJ_COUNT], unsigned phase)
+ {
+@@ -213,3 +263,8 @@
+         struct obj obj;
+-        if (!read_obj(index, &obj) || line < obj.y || line >= obj.y + obj.area_height)
++        if (phase) {
++            const struct pose *p = &sample[phase-1][index];
++            if (!p->visible) continue;
++            obj = p->sprite;
++        } else if (!read_obj(index, &obj)) continue;
++        if (line < obj.y || line >= obj.y + obj.area_height)
+             continue;
+@@ -328,5 +383,10 @@
+ {
++    ppu_obj_sample(regs, line, out, 0);
++}
++
++void ppu_obj_sample(const struct ppu_regs *regs, uint16_t line, struct ppu_obj_line *out, unsigned phase)
++{
+     struct line_obj list[OAM_OBJ_COUNT];
+     ppu_obj_clear_line(out);
+-    const unsigned count = collect_line_objs(regs->dispcnt, line, list);
++    const unsigned count = collect_line_objs(regs->dispcnt, line, list, phase);
+     for (unsigned i = 0; i < count; i++)
+--- a/platform/ppu_internal.h
++++ b/platform/ppu_internal.h
+@@ -302,3 +302,7 @@
+ };
+-
++
++/* Prepare stable sprite transforms, then sample phase 0 (normal) or 1/2. */
++unsigned ppu_battle_objects(bool continuous);
++void ppu_obj_sample(const struct ppu_regs *, uint16_t, struct ppu_obj_line *, unsigned);
++
+ /* Empties the line: no OBJ pixel, no OBJ window. */
 --- a/platform/gba_memmap.h
 +++ b/platform/gba_memmap.h
 @@ -29,18 +29,18 @@
@@ -570,7 +768,7 @@
  
 --- a/platform/inspect.c
 +++ b/platform/inspect.c
-@@ -452,3 +452,56 @@
+@@ -452,3 +452,61 @@
      index -= STATE_FACT_COUNT;
      return index < inspect_menu_fact_count ? inspect_menu_facts[index].name : NULL;
  }
@@ -584,6 +782,11 @@
 +    uintptr_t base=(uintptr_t)ios_origin;
 +    return p>=base && p-base<0x12000000 ? p-base : 0;
 +}
++int wishes_battle_active(void)
++{
++    return gMain.inBattle && gMain.callback2 == BattleMainCB2 && !gPaletteFade.active;
++}
++
 +void wishes_trace_frame(void)
 +{
 +    static uintptr_t priorCB, priorBattle;

@@ -1,4 +1,4 @@
-# iOS development overlay · build 23
+# iOS development overlay · build 24
 
 The pre-change source is on ios/xd-build11-snapshot. This snapshot targets the assembly at cb7845f. The root build describes the pinned dependencies. The artwork, generated assets, game, SDL, signatures, device configuration and profiles stay local. The upstream licenses and credits in the root README apply.
 
@@ -20,11 +20,28 @@ For isolated ARM64 Mac replays install a native SDL2 dylib in game/build and run
 
 Wishes opens on the game title screen. Press Start or tap to reach the main menu. **Continue** opens your manual save. **Load Autosave** shows up to ten checkpoints, newest first, with the location and local time of each save. Use Up and Down to select, Left and Right to switch pages, A to load or B to go back. You can also tap an entry. Selecting a checkpoint returns directly to the field. A later in-game save commits the restored progress to your manual save.
 
-## Adaptive field rendering in build 23
+## Build 24 · Raised scenery and adaptive battles
+
+The angled camera now joins painted upper tiles with their bases for selected lamps, trees, structures, counters and furniture. The original map still controls movement, events and warps. Unrecognized shapes use the existing terrain renderer. To refresh scenery, run these commands in the game directory before packaging.
+
+    python3 platform/dramatic_shape/world.py build/native64/DramaticShape
+    python3 platform/dramatic_shape/verify_world.py build/native64/DramaticShape
+
+On high-refresh iOS displays, battles can draw intermediate positions for moving sprites, affine transformations and scrolling backgrounds. Changes in sprite identity or graphics, large jumps, fades and transitions interrupt interpolation. Text, new artwork and palettes update on game ticks. The display can approach 119.46 presentations per second with sufficient headroom. The game still advances at approximately 59.73 Hz. Low Power Mode, heat and missed deadlines can suspend extra drawing. Check the diagnostic field shown for the rate measured by Metal.
+
+### Build 24 regression checks
+
+From the ios directory, use the patched platform sources to exercise sprite movement, identity changes, large jumps, affine motion and read-only sprite memory. Check the four scenery heights and the Shin-Tokyo deck in the packaged app.
+
+    clang -std=c17 -O1 -fsanitize=address,undefined -Igame/platform tests/battle_motion.c -o /tmp/wishes-battle-motion
+    /tmp/wishes-battle-motion
+    python3 tests/scenery.py Wishes.app/DramaticShape
+
+## Adaptive field rendering
 
 Normal gameplay runs at the original 59.73 Hz. On a high-refresh iPhone, unlocked exploration in the angled view can present a second image between consecutive game frames. The renderer samples camera and actor positions, wildlife, precipitation, wind and water between ticks. This allows about 119.46 presentations per second on a 120 Hz screen. Input, audio mixing, encounter logic, save history and the clock still advance once per game frame.
 
-Battles, menus, transitions, locked scenes, fast-forward and the original camera retain their existing timing. Low Power Mode, thermal pressure and missed deadlines can suspend intermediate frames. The display request recovers automatically when conditions improve. The renderer skips interpolation across layout changes and large jumps.
+Menus, transitions, locked scenes, fast-forward and the original camera retain their existing timing. Low Power Mode, thermal pressure and missed deadlines can suspend intermediate frames. The display request recovers automatically when conditions improve. The renderer skips interpolation across layout changes and large jumps.
 
 The iOS link script builds an instrumented copy of the local SDL 2.32.10 Metal renderer in the output directory. Keep the SDL source tree and its generated Release headers alongside the static library. A Metal presentation handler counts drawables with a positive presentation time. The diagnostic log reports the game rate in `logic`, requested display rate in `request`, submitted frames per second in `submitted` and presented frames per second in `shown`. These values are averaged over about two seconds, so a sample can include a transition. The `extra` and `late` fields count intermediate presentations and missed opportunities in that interval.
 

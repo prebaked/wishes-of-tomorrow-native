@@ -114,6 +114,275 @@ class World(MapModel):
                 if blossom: c=(0x4511,0x59d8,0x623c,0x6ebf,0x777f)[i]
                 self.box(x-w,y,z+j,x+w,y+radius//2+1,z+j+2,lit(c,93+(j+2*i)%10))
 
+    def relief(self):
+        """Collect art bands before terrain. An upper tile can be walkable.
+
+        Row runs carry their actual ink around the sides. Map pixels above
+        the fascia become a cap with depth, those below it become a vertical
+        face. Only the substrate remains in the support grid.
+        """
+        claimed = self.replace
+        self.group = 'relief'
+        self.profiles = Counter()
+
+        def palette(tile):
+            return {self.ink(tile,u,v) for u in range(16) for v in range(16)}
+
+        def blocked(x,z):
+            return bool(self.cells[z*self.width+x] & 3072)
+
+        def stand(x,z,rows,floor,cap,depth,kind,mask=(),lift=1.2,anchor=None):
+            top=z-rows+1
+            if top < 0 or z >= self.height or not 0<=x<self.width:
+                return
+            band=range(top,z+1)
+            if any((x,j) in claimed or self.tile(x,j) in self.grass for j in band):
+                return
+            if any((x,j) in self.warps for j in band if j!=z or kind!='house'):
+                return
+            # Recess just the doorway. Keep the eaves and roof continuous.
+            doorway=(x,z) in self.warps
+            anchor=z if anchor is None else anchor
+            front=16*anchor+14
+            offset=round(16*(anchor-z)*lift)
+            # Align the deck with the adjoining road edge.
+            if kind=='rail':
+                front-=4
+            if not 0<=cap<16*rows:
+                return
+            height=round((16*rows-cap)*lift)
+            left=x*16
+            ink=[]
+            for j in band:
+                claimed[x,j]=floor
+                if kind=='rail':
+                    # This walkable top spans the two solid cells. Keep
+                    # foot support at deck height along the whole run.
+                    self.ground[j*self.width+x]=height
+                # Preserve elevated pedestrian ground through a canopy.
+                level=self.cells[j*self.width+x]>>12
+                if kind!='rail' and self.outside and 5<=level<=13 and level%2 and not blocked(x,j):
+                    self.raise_tile(x,j,(level-3)*3,lit(self.ink(floor,8,13),81))
+                ink.extend(self.pixel(left+k,16*j+y) for y in range(16) for k in range(16))
+            self.profiles[kind]+=1
+            for row in range(rows*16):
+                wall=row>=cap
+                if wall:
+                    lo=round((rows*16-row-1)*lift)
+                    hi=round((rows*16-row)*lift)
+                    lo+=offset
+                    hi+=offset
+                    near=front
+                    far=front-max(cap,depth)
+                    if kind=='lamp':
+                        radius=3 if row<29 else 4 if row>=49 else 2
+                        far,near=front-6-radius,front-6+radius
+                    if doorway and row>=rows*16-16:
+                        near-=1
+                    if kind=='house' and row in (cap,cap+1):
+                        near+=2
+                else:
+                    far=front-cap+row
+                    near=far+1
+                    ridge=min(row,cap-row-1)//3 if kind=='house' else 0
+                    hi=height+1+ridge
+                    lo=height-2
+                u=0
+                while u<16:
+                    c=ink[16*row+u]
+                    end=u+1
+                    while end<16 and ink[16*row+end]==c:
+                        end+=1
+                    if kind in ('pine','fir'):
+                        # Narrow the crown towards the tip. Flat rectangular
+                        # top faces used to hide the painted needles.
+                        radius=min(7,2+row//5) if anchor==z else 7
+                        far,near=front-7-radius,front-7+radius
+                    if c not in mask:
+                        self.box(left+u,lo,far,left+end,hi,near,
+                                 lit(c,106) if wall else c,c,lit(c,78))
+                    u=end
+
+        def columns(first,last,step,rows,floor,cap,depth,kind,**kw):
+            # Match the atlas stride *and* every cell above this anchor.
+            for foot in range(first,last+1):
+                for x,z in by_id.get(foot,()):
+                    if z>=rows-1 and all(self.tile(x,z-j)==foot-step*j for j in range(1,rows)):
+                        stand(x,z,rows,floor,cap,depth,kind,**kw)
+
+        by_id={}
+        for i,cell in enumerate(self.cells):
+            z,x=divmod(i,self.width)
+            by_id.setdefault(cell&1023,[]).append((x,z))
+
+        if self.snow:
+            snow={0x779b,0x7337}
+            # The river gate's lanterns bridge a stone post and a
+            # transparent upper tile. The fixtures share a single base.
+            for x,z in by_id.get(0x2a0,()):
+                if self.tile(x,z-1)==0x30b and self.tile(x,z-2)==0x288:
+                    stand(x,z,3,0x108,0,6,'lamp',snow,1.1)
+            for x,z in by_id.get(0x367,()):
+                stand(x,z,1,0x108,0,4,'sign',snow,1.35)
+            for t in (0x36b,0x36c,0x36d):
+                for x,z in by_id.get(t,()):
+                    stand(x,z,1,0x108,0,7,'bank',snow,1.1)
+            # The narrow snow pines use a variable number of middle bands.
+            for x,z in by_id.get(0x2df,()):
+                if self.tile(x,z-1)!=0x2d7:
+                    continue
+                j=z-2
+                while j>=0 and self.tile(x,j)==0x320:
+                    j-=1
+                if self.tile(x,j)==0x2cf:
+                    stand(x,z,z-j+1,0x108,0,12,'pine',snow,1.05)
+        elif self.primary=='SnowVillageHomes':
+            snow={0x77bc,0x7799}
+            columns(0x103,0x103,12,4,0,0,6,'lamp',mask=snow,lift=1.08)
+            # Several houses share a roof, with different ground courses.
+            for mid,starts,ends,bands,cap in (
+                    (0x123,0x0d8,0x0de,7,57),(0xcf,0x84,0x8a,7,57),
+                    (0x257,0x200,0x209,8,65),(0x2b6,0x260,0x268,8,65),
+                    (0x7b,0x24,0x2a,8,73)):
+                for cx,z in by_id.get(mid,()):
+                    start=cx-3 if mid!=0x2b6 else cx-2
+                    for off in range(ends-starts+1):
+                        x=start+off
+                        if not 0<=x<self.width or z<bands-1:
+                            continue
+                        # Art at a roof edge may omit a blank corner or
+                        # end early where a garage projects from the wall.
+                        matches=[j for j in range(bands) if self.tile(x,z-bands+1+j)==starts+off+12*j]
+                        if len(matches)<4:
+                            continue
+                        first,last=matches[0],matches[-1]
+                        if last==bands-2 and self.tile(x,z) in (0x53,0x278):
+                            last+=1
+                        stand(x,z-bands+1+last,last-first+1,0,cap-first*16,16,'house',
+                              mask=snow,lift=1.08)
+            # Back rows of the forest have overlapping roots. Only build
+            # crowns with a full, consecutive painted stem.
+            for x,z in by_id.get(0x75,()):
+                for k in range(-2,3):
+                    # Buildings can cut into either side of the tree.
+                    # Align even the partial outer runs to its trunk.
+                    marks=[j for j in range(7) if self.tile(x+k,z-j)==0x75+k-12*j]
+                    if len(marks)>=2 and marks[-1]-marks[0]+1==len(marks):
+                        stand(x+k,z-marks[0],len(marks),0,0,16,'fir',
+                              mask=snow,lift=1.02,anchor=z)
+            columns(0x44,0x46,12,3,0,0,15,'fir',mask=snow,lift=1.12)
+        elif self.bank=='Dojo':
+            columns(0x2c8,0x2cf,8,8,0x200,79,16,'house')
+            columns(0x308,0x308,8,8,0x200,79,16,'house')
+            columns(0x246,0x247,8,2,0x200,7,12,'statue')
+            columns(0x228,0x229,8,2,0x200,10,12,'boulder')
+            columns(0x289,0x28a,8,2,0x200,4,6,'fence')
+        elif self.bank=='FairyTown':
+            for x,z in by_id.get(0x351,()):
+                for k in range(-1,2):
+                    rows=1
+                    while rows<5 and self.tile(x+k,z-rows)==0x351+k-8*rows:
+                        rows+=1
+                    if rows>=3 and self.tile(x+k,z)==0x351+k:
+                        stand(x+k,z,rows,0x281,0,14,'fir',mask=palette(0x281),lift=1.05)
+            columns(0x328,0x32b,8,3,0x281,0,14,'fir',mask=palette(0x281))
+        elif self.bank=='AshlandTrees' and self.primary!='NightMarket':
+            for foot in range(0x223,0x226):
+                for x,z in by_id.get(foot,()):
+                    rows=1
+                    allowed={foot-j*8 for j in range(1,5)}
+                    while rows<10 and self.tile(x,z-rows) in allowed:
+                        rows+=1
+                    if rows>=3:
+                        stand(x,z,rows,0x237,0,12,'fir',mask=palette(0x237),lift=1.05)
+            columns(0x24b,0x24d,8,5,0x237,0,12,'fir',mask=palette(0x237),lift=1.05)
+            columns(0x21b,0x21d,8,3,0x237,0,12,'fir',mask=palette(0x237))
+        elif self.bank=='MagnetTrain':
+            columns(0x222,0x227,14,3,0x121,16,16,'carriage')
+        elif self.primary=='MiddleDistrictGround':
+            columns(0xc8,0xc9,16,2,0x31,16,6,'rail',lift=1.0)
+            columns(0x157,0x159,16,2,0x31,10,12,'car')
+            if self.bank=='MiddleDistrict':
+                # Rooftop vents sit on a continuous raised plinth.
+                for x,z in by_id.get(0x195,()):
+                    if (self.tile(x,z-1)==0x185 and self.tile(x+1,z-1)==0x186
+                            and self.tile(x+2,z-1)==0x346):
+                        if self.tile(x,z+2)==0x195:
+                            continue
+                        rows=4 if self.tile(x,z-2)==0x195 else 2
+                        for k in range(3):
+                            stand(x+k,z,rows,0x31,rows*16-6,12,'vent')
+                for x,z in by_id.get(0x206,()):
+                    if self.tile(x+3,z)!=0x209:
+                        continue
+                    rows=1
+                    while rows<8 and self.tile(x,z+rows) in (0x216,0x226):
+                        rows+=1
+                    if rows>1:
+                        for k in range(4):
+                            stand(x+k,z+rows-1,rows,0x31,16*rows-14,12,'roof')
+
+                columns(0x250,0x255,16,6,0x31,42,16,'house')
+                for t in range(0x2d4,0x2db):
+                    for x,z in by_id.get(t,()):
+                        if self.tile(x,z-1)==t-16:
+                            rows=4
+                            while self.tile(x,z+rows-3)==t:
+                                rows+=1
+                            stand(x,z+rows-4,rows,0x31,16*rows-52,16,'facade')
+                columns(0x286,0x286,16,2,0x31,0,4,'fence')
+                for foot in range(0x24a,0x24d):
+                    for x,z in by_id.get(foot,()):
+                        if self.tile(x,z-1) in range(0x23a,0x23d) and self.tile(x,z-2) in range(0x21a,0x21d):
+                            stand(x,z,3,0x31,23,10,'awning')
+        elif self.primary=='NightMarket':
+            # A canopy spans the unblocked bands above the two posts.
+            for x,z in by_id.get(0x0d,()):
+                span=next((k for k in (3,4) if self.tile(x+k,z)==0x23),0)
+                if not span or self.tile(x,z-1)!=0x0e:
+                    continue
+                rows=5
+                while rows<9 and self.tile(x,z-rows) in (0x4e,0x51,0x54,0x57,0x5a,0x5d):
+                    rows+=1
+                for u in range(span+1):
+                    stand(x+u,z,rows,0x19,16*(rows-2),10,'stall',mask={0x358c,0x2d29,0x39ad})
+        elif self.primary=='Building':
+            floors=Counter(c&1023 for i,c in enumerate(self.cells)
+                           if not c&3072 and c&1023 and c>>12!=1 and
+                           (i%self.width,i//self.width) not in self.warps)
+            if not floors:
+                return
+            floor=floors.most_common(1)[0][0]
+            # Only accept a strip rooted in a solid furnishing. Do not
+            # lift repeating carpet, border, stair or walkable floor runs.
+            for z in reversed(range(self.height)):
+                for x in range(self.width):
+                    t=self.tile(x,z)
+                    if not blocked(x,z) or t<0x208 or t==floor or (x,z) in self.warps:
+                        continue
+                    if self.bank=='FrostwoodPC' and t in (0x2ad,0x2ae,0x2af):
+                        if self.tile(x,z-1) in (0x2a5,0x2a6,0x2a7):
+                            stand(x,z,2,floor,17,12,'counter')
+                            continue
+                    if z==self.height-1 or (x,z) in claimed:
+                        continue
+                    if self.bank=='FrostwoodBar':
+                        if 0x248<=t<=0x24c or t==0x215:
+                            stand(x,z,1,floor,9,10,'counter',lift=1.5)
+                            continue
+                        if t not in (0x221,0x222,0x213,0x214,0x23f,0x22e):
+                            continue
+                    rows=1
+                    while rows<4 and z>=rows and self.tile(x,z-rows)==t-8*rows:
+                        j=z-rows
+                        if (x,j) in self.warps or self.tile(x,j)==floor or (x,j) in claimed:
+                            break
+                        if not blocked(x,j) and (floors[self.tile(x,j)]>2 or self.cells[j*self.width+x]>>12==1):
+                            break
+                        rows+=1
+                    if rows>=2:
+                        stand(x,z,rows,floor,9,12,'furniture')
+
     def snowfield(self):
         # Resolve whole tree footprints, including shared crown/base tiles in rows.
         trees=set()
@@ -129,6 +398,8 @@ class World(MapModel):
         for z in range(self.height):
             for x in range(self.width):
                 t=self.tile(x,z)
+                if (x,z) in self.replace:
+                    continue
                 h=0
                 if t in RIDGE:
                     h=18 if t in SNOW or t==0x2c2 else 12
@@ -182,6 +453,8 @@ class World(MapModel):
         for i,cell in enumerate(self.cells):
             z,x=divmod(i,self.width)
             t=cell&1023
+            if (x,z) in self.replace:
+                continue
             collision=(cell>>10)&3
             level=cell>>12
             elevated=self.outside and 5<=level<=13 and level%2
@@ -220,6 +493,8 @@ class World(MapModel):
             self.raise_tile(x,z,h,face)
 
     def write(self,dest,n):
+        if n!=54:
+            self.relief()
         if self.snow:
             self.snowfield()
             if n in (786,814):
@@ -288,4 +563,4 @@ if __name__=='__main__':
         n=int(ids[layout['id']])
         if len(sys.argv)>2 and str(n) not in sys.argv[2:]: continue
         model=World(dest,n,layout)
-        print(n,layout['id'],model.write(dest,n),flush=True)
+        print(n,layout['id'],model.write(dest,n),dict(getattr(model,'profiles',{})),flush=True)

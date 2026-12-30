@@ -27,7 +27,7 @@ static void field_glow(uint16_t *pixels, int x, int y, int radius, float depth,
     }
 }
 
-/* Flat terrain fixtures have a painted light source on the floor plane.
+/* Fixtures use the same world-space anchor as their visible glass.
  * Project its actual pixel rather than the sprite's old top-left anchor. */
 static void street_light(uint16_t *pixels, int wx, int wz, int height, unsigned night, int red)
 {
@@ -96,14 +96,14 @@ static void light_terrain(uint16_t *pixels, struct field_atmosphere air, unsigne
         village_lights(pixels,air.night,tick);
         street_light(pixels,536,172,51,air.night,0);
         street_light(pixels,600,172,51,air.night,0);
-        street_light(pixels,392,280,0,air.night,0);
-        street_light(pixels,440,280,0,air.night,0);
+        street_light(pixels,392,311,26,air.night,0);
+        street_light(pixels,440,311,26,air.night,0);
     }
     if (active==791) {
-        /* Frostwood Town. The glass sits four pixels below tile center. */
+        /* Frostwood Town. The glass is 36 source rows above the base, with 1.08 lift. */
         static const int fixtures[][2]={{17,15},{29,15},{38,11},{33,15},{22,4}};
         for (unsigned i=0;i<sizeof(fixtures)/sizeof(*fixtures);++i)
-            street_light(pixels,fixtures[i][0]*16+8,fixtures[i][1]*16+12,0,air.night,0);
+            street_light(pixels,fixtures[i][0]*16+8,fixtures[i][1]*16+45,39,air.night,0);
     }
     if (active==826) {
         street_light(pixels,136,619,12,air.night,1);
