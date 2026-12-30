@@ -19,6 +19,61 @@ static float solid_depth[W*H];
 #include "../../platform/field_particles.h"
 #include "../../platform/field_wildlife.h"
 
+/* Synthetic test art keeps the standalone suite independent of the game. */
+const struct field_art *WishesAmbientArt(enum field_kind kind)
+{
+    static struct field_art art;
+    assert((unsigned)kind<FAUNA_COUNT);
+    art.palette[1]=0x7fff;
+    for (unsigned d=0;d<3;++d) for (unsigned step=0;step<2;++step) {
+        struct field_pose *p=&art.pose[d][step];
+        p->width=p->height=6;
+        memset(p->texels,1,sizeof(p->texels));
+    }
+    return &art;
+}
+
+static void check_routes(void)
+{
+    unsigned counts[FAUNA_COUNT]={0};
+    for (unsigned i=0;i<sizeof(habitats)/sizeof(*habitats);++i) {
+        const struct patch *v=habitats+i;
+        assert((unsigned)v->kind<FAUNA_COUNT && v->span>0);
+        ++counts[v->kind];
+        unsigned takeoff=0, landing=0, rest=0;
+        unsigned night=v->cycle==SUN ? 0 : 256;
+        struct sighting prev=locate_visitor(v,0,night,i);
+        for (unsigned t=1;t<=v->span;++t) {
+            struct sighting a=locate_visitor(v,t,night,i);
+            assert(a.face<3 && a.step<2 && a.opacity==32);
+            assert(fabsf(a.x-prev.x)<4 && fabsf(a.z-prev.z)<4 && fabsf(a.h-prev.h)<4);
+            if (v->action==FLIGHT) {
+                if (a.x==(float)v->x && a.h==(float)v->h) ++rest;
+                if (a.x==(float)v->end_x && a.h==(float)v->end_h) ++landing;
+                if (a.h>fmaxf((float)v->h,(float)v->end_h)+2) ++takeoff;
+            }
+            if (v->kind==FAUNA_ROWLET) {
+                struct sighting day=locate_visitor(v,t,0,i);
+                assert(day.x==(float)v->x && day.z==(float)v->z && day.h==(float)v->h);
+            }
+            if (v->cycle!=ALWAYS) assert(!locate_visitor(v,t,256u-night,i).opacity);
+            prev=a;
+        }
+        if (v->action==FLIGHT) assert(takeoff && landing && rest);
+        for (unsigned tick=0;tick<257;tick+=32) {
+            camera_x=v->x;
+            camera_z=v->z;
+            memset(wishes_layers,254,sizeof(wishes_layers));
+            memset(pixels,0,sizeof(pixels));
+            for (int j=0;j<W*H;++j) solid_depth[j]=480;
+            habitat_pass(pixels,~0u-tick,tick,v->map,camera_x,camera_z);
+            for (int j=0;j<W*H;++j) assert(!pixels[j]);
+            memset(wishes_layers,0,sizeof(wishes_layers));
+        }
+    }
+    for (unsigned k=0;k<FAUNA_COUNT;k++) assert(counts[k]);
+}
+
 static void reset(float depth)
 {
     memset(pixels,0,sizeof(pixels));
@@ -75,6 +130,7 @@ int main(void)
     field_particles(pixels,inside,0,0);
     assert(!changed());
     check_particles();
+    check_routes();
     active=786;
     camera_x=260;
     camera_z=345;
@@ -83,7 +139,16 @@ int main(void)
     assert(!changed());
     reset(480);
     field_wildlife(pixels,60,256);
-    assert(changed()>0 && changed()<150);
+    assert(changed()>0 && changed()<500);
+    memcpy(first,pixels,sizeof(first));
+    reset(480);
+    field_wildlife(pixels,60,256);
+    assert(!memcmp(first,pixels,sizeof(first)));
+    reset(480);
+    memset(wishes_layers,254,sizeof(wishes_layers));
+    field_wildlife(pixels,60,256);
+    assert(!changed());
+    memset(wishes_layers,0,sizeof(wishes_layers));
     active=54;
     reset(480);
     field_wildlife(pixels,60,256);

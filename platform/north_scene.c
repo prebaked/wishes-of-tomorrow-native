@@ -324,6 +324,12 @@ static void diorama_frame(struct scene *s,unsigned tick,int fade,int colour,
     if (has_water) reflect_banks(pixels,tick);
     smooth_silhouettes(pixels,air.air==AIR_STILL);
     field_wildlife(pixels,tick,air.night);
+    for (int k=0;k<num_links;k++) {
+        struct scene *neighbor=links[k].map;
+        int x=camera_x-links[k].x, z=camera_z-links[k].z;
+        if (x>=-185 && x<(int)neighbor->w+185 && z>=-170 && z<(int)neighbor->h+170)
+            habitat_pass(pixels,tick,air.night,neighbor->id,x,z);
+    }
     field_particles(pixels,air,tick,slow_frames>=24u);
     wishes_diorama_actors(pixels,solid_depth,camera_x,camera_z,support);
     extern void WishesWildDraw(uint16_t *,int,int,const int16_t *,int,int) __attribute__((weak_import));
