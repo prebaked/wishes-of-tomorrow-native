@@ -54,10 +54,21 @@ static void receive_shadows(uint16_t *pixels, const float *depth)
             int blocker = light_height[lz][lx];
             if (blocker <= 0 || (float)blocker <= h + 1.0f)
                 continue;
+            /* Keep contact crisp. The penumbra widens as the blocker rises. */
+            unsigned shade = 9;
+            if ((float)blocker > h + 4.0f && lx > 0 && lx+1 < LIGHT_W && lz > 0 && lz+1 < LIGHT_H) {
+                int radius = ((float)blocker > h + 13.0f && lx > 1 && lx+2 < LIGHT_W
+                              && lz > 1 && lz+2 < LIGHT_H) ? 2 : 1;
+                shade = 1;
+                if ((float)light_height[lz][lx-radius] > h) shade += 2;
+                if ((float)light_height[lz][lx+radius] > h) shade += 2;
+                if ((float)light_height[lz-radius][lx] > h) shade += 2;
+                if ((float)light_height[lz+radius][lx] > h) shade += 2;
+            }
             unsigned c = pixels[i];
-            unsigned r = ((c & 31u) * 23u + 15u) / 32u;
-            unsigned g = (((c >> 5u) & 31u) * 24u + 15u) / 32u;
-            unsigned b = (((c >> 10u) & 31u) * 26u + 15u) / 32u;
+            unsigned r = ((c & 31u) * (32u-shade) + 15u) / 32u;
+            unsigned g = (((c >> 5u) & 31u) * (33u-shade) + 15u) / 32u;
+            unsigned b = (((c >> 10u) & 31u) * (32u-shade*2u/3u) + 15u) / 32u;
             pixels[i] = (uint16_t)(r | (g << 5u) | (b << 10u));
         }
 }

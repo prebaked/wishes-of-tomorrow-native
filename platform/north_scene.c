@@ -5,6 +5,8 @@
 #include "solid_world.h"
 #include "voxel_actor.h"
 #include "diorama.h"
+#include "atmosphere.h"
+extern void WishesAtmosphere(struct field_atmosphere *) __attribute__((weak_import));
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -216,6 +218,8 @@ static uint16_t floor_at(struct scene *s,int x,int z)
     return s->border[(unsigned)v*s->bw+(unsigned)u];
 }
 
+#include "field_light.h"
+
 /* Ground is sampled at the ray-plane intersection across the entire map.
  * The full terrain texture includes the material under each modeled prop. */
 static void diorama_ground(struct scene *s,unsigned tick,uint16_t *pixels)
@@ -298,6 +302,9 @@ static void diorama_frame(struct scene *s,unsigned tick,int fade,int colour,
             }
         }
     }
+    struct field_atmosphere air = {0};
+    if (WishesAtmosphere) WishesAtmosphere(&air);
+    light_terrain(pixels,air,tick);
     wishes_diorama_actors(pixels,solid_depth,camera_x,camera_z,support);
     extern void WishesWildDraw(uint16_t *,int,int,const int16_t *,int,int) __attribute__((weak_import));
     if (WishesWildDraw && !fade) {
