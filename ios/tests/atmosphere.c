@@ -8,7 +8,7 @@
 #include "../../platform/diorama.h"
 
 enum { W=240, H=160 };
-static int camera_x, camera_z;
+static int camera_x, camera_z, active;
 static uint8_t wishes_layers[H][W];
 static uint16_t pixels[W*H], first[W*H];
 static float solid_depth[W*H];

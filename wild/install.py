@@ -237,3 +237,36 @@ insert('src/field_camera.c', '            sprites[object->spriteId] = WISHES_ACT
             && (object->currentCoords.x == MAP_OFFSET || object->currentCoords.x == MAP_OFFSET+3))
             sprites[object->spriteId] |= WISHES_SEATED;
 ''', True)
+
+# Character colors have already been tinted by the field engine. Match a
+# presented pixel against its own palette before restoring any of the source.
+insert('src/field_camera.c', '/* The authored Taillow stands', '''u16 WishesCharacterColor(unsigned owner, u16 color)
+{
+    extern u8 gWishesPresentedSprite[128];
+    if (owner >= 128 || gPaletteFade.active || gTimeBlend.altWeight >= 256
+        || !MapHasNaturalLight(gMapHeader.mapType))
+        return color;
+    unsigned id = gWishesPresentedSprite[owner];
+    if (id >= MAX_SPRITES || !gSprites[id].inUse)
+        return color;
+    unsigned offset = OBJ_PLTT_ID(gSprites[id].oam.paletteNum);
+    for (unsigned i = offset + 1; i < offset + 16; ++i)
+    {
+        if (gPlttBufferFaded[i] != color)
+            continue;
+        unsigned original = gPlttBufferUnfaded[i];
+        unsigned mix = (256 - gTimeBlend.altWeight) * 3 / 4;
+        unsigned result = 0;
+        for (unsigned shift = 0; shift <= 10; shift += 5)
+        {
+            unsigned lit = (original >> shift) & 31;
+            unsigned dim = (color >> shift) & 31;
+            unsigned ch = dim + ((lit > dim ? lit - dim : 0) * mix + 128) / 256;
+            result |= ch << shift;
+        }
+        return result;
+    }
+    return color;
+}
+
+''')

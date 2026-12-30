@@ -27,6 +27,20 @@ static void field_glow(uint16_t *pixels, int x, int y, int radius, float depth,
     }
 }
 
+/* Flat terrain fixtures have a painted light source on the floor plane.
+ * Project its actual pixel rather than the sprite's old top-left anchor. */
+static void street_light(uint16_t *pixels, int wx, int wz, int height, unsigned night, int red)
+{
+    float dx=(float)(wx-camera_x), dz=(float)(wz-camera_z);
+    if (!night || fabsf(dx)>170 || fabsf(dz)>160) return;
+    struct diorama_point p=diorama_project(dx,(float)height,dz);
+    int x=(int)floorf(p.x), y=(int)floorf(p.y);
+    if ((unsigned)x>=W || (unsigned)y>=H || solid_depth[y*W+x]<p.d-5.0f) return;
+    field_glow(pixels,x,y,14,p.d-6,red ? 0x111f : 0x269f,night/30u);
+    field_glow(pixels,x,y,6,p.d-5,red ? 0x111f : 0x2f5f,night/12u);
+    field_glow(pixels,x,y,3,p.d-5,red ? 0x399f : 0x63ff,night/9u);
+}
+
 /* Fixture centers match the globes built by munen_street.street_furniture. */
 static void village_lights(uint16_t *pixels, unsigned night, unsigned tick)
 {
@@ -78,6 +92,22 @@ static void light_terrain(uint16_t *pixels, struct field_atmosphere air, unsigne
             pixels[p]=c;
         }
     }
-    if (air.village) village_lights(pixels,air.night,tick);
+    if (air.village) {
+        village_lights(pixels,air.night,tick);
+        street_light(pixels,536,172,51,air.night,0);
+        street_light(pixels,600,172,51,air.night,0);
+        street_light(pixels,392,280,0,air.night,0);
+        street_light(pixels,440,280,0,air.night,0);
+    }
+    if (active==791) {
+        /* Frostwood Town. The glass sits four pixels below tile center. */
+        static const int fixtures[][2]={{17,15},{29,15},{38,11},{33,15},{22,4}};
+        for (unsigned i=0;i<sizeof(fixtures)/sizeof(*fixtures);++i)
+            street_light(pixels,fixtures[i][0]*16+8,fixtures[i][1]*16+12,0,air.night,0);
+    }
+    if (active==826) {
+        street_light(pixels,136,619,12,air.night,1);
+        street_light(pixels,200,619,12,air.night,1);
+    }
 }
 #endif

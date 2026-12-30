@@ -108,6 +108,8 @@ static void draw_card(int index, const struct card *c, const int *group, uint16_
             if (owner >= OWNERS || group[owner] != index)
                 continue;
             pixels[i] = wishes_layers[sy][sx] == owner ? wishes_original_field[sy][sx] : wishes_actor[sy][sx];
+            if (index<OWNERS && WishesCharacterColor)
+                pixels[i]=WishesCharacterColor(owner,pixels[i]);
             depth[i] = d;
         }
     }

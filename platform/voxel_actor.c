@@ -111,6 +111,8 @@ void wishes_draw_voxel_actors(uint16_t *pixels, float *depth, int camera_z, cons
             if (right > W)
                 right = W;
             uint16_t material = wishes_layers[y][x] == id ? wishes_original_field[y][x] : wishes_actor[y][x];
+            if (card && WishesCharacterColor)
+                material=WishesCharacterColor(id,material);
             for (int px = left; px < right; ++px) {
                 int i = y * W + px;
                 if (wishes_layers[y][px] == 254 || card_depth < depth[i])
