@@ -125,3 +125,83 @@ insert('src/field_camera.c','int WishesNeighbors(int *out, int capacity)', '''in
 }
 
 ''')
+
+# Supply the renderer with the already blended clock, including script overrides.
+insert('src/field_camera.c', 'int WishesTileChanged(int x, int z)', '''#include "../platform/atmosphere.h"
+#include "constants/weather.h"
+#include "field_weather.h"
+
+void WishesAtmosphere(struct field_atmosphere *out)
+{
+    unsigned layout = gMapHeader.mapLayoutId;
+    unsigned weather = GetCurrentWeather();
+    unsigned light = gTimeBlend.altWeight;
+    out->night = light < 256 ? 256 - light : 0;
+    out->village = layout == LAYOUT_MUNEN_VILLAGE;
+    out->air = AIR_STILL;
+    if (gMapHeader.mapType == MAP_TYPE_INDOOR || gMapHeader.mapType == MAP_TYPE_SECRET_BASE
+        || gMapHeader.mapType == MAP_TYPE_UNDERGROUND || gMapHeader.mapType == MAP_TYPE_UNDERWATER)
+        return;
+
+    switch (layout)
+    {
+    case LAYOUT_MUNEN_VILLAGE:
+    case LAYOUT_MUNEN_VILLAGE_2:
+    case LAYOUT_MELTING_MILE:
+    case LAYOUT_MUNEN_LAKE:
+    case LAYOUT_FROSTWOOD_TOWN:
+    case LAYOUT_STAR_SUMMIT:
+    case LAYOUT_STAR_SUMMIT_2:
+    case LAYOUT_WALNUT_WOODS:
+    case LAYOUT_MEGA_DIMENSION_WALNUT_WOODS:
+    case LAYOUT_MEGA_DIMENSION_STAR_SUMMIT:
+        out->air = AIR_SNOW;
+        break;
+    case LAYOUT_ASHLANDS:
+    case LAYOUT_ASHLANDS_2:
+    case LAYOUT_MEGA_DIMENSION_ASHLANDS:
+        out->air = AIR_EMBERS;
+        break;
+    case LAYOUT_ASHLANDS_DESERT:
+        out->air = AIR_DUST;
+        break;
+    case LAYOUT_HOT_SPRING:
+        out->air = AIR_MIST;
+        break;
+    case LAYOUT_NATIONAL_PARK_ACT2:
+    case LAYOUT_NATIONAL_PARK_ACT2_POSTGAME:
+    case LAYOUT_MEGA_DIMENSION_NATIONAL_PARK:
+    case LAYOUT_CELEBI_ISLAND:
+    case LAYOUT_ROUTE_2:
+    case LAYOUT_ROUTE_2_2:
+    case LAYOUT_MEGA_DIMENSION_ROUTE2:
+        out->air = AIR_LEAVES;
+        break;
+    case LAYOUT_SENNEN_VILLAGE:
+    case LAYOUT_SENNEN_VILLAGE_2:
+    case LAYOUT_TRADEWIND_TOWN:
+        out->air = AIR_CLEAR;
+        break;
+    default:
+        if (gMapHeader.mapType == MAP_TYPE_NONE)
+            return;
+        out->air = AIR_CLEAR;
+    }
+
+    switch (weather)
+    {
+    case WEATHER_DOWNPOUR:
+    case WEATHER_RAIN_THUNDERSTORM:
+    case WEATHER_RAIN: out->air = AIR_RAIN; break;
+    case WEATHER_SNOW: out->air = AIR_SNOW; break;
+    case WEATHER_VOLCANIC_ASH: out->air = AIR_EMBERS; break;
+    case WEATHER_SANDSTORM:
+        if (out->air != AIR_EMBERS)
+            out->air = AIR_DUST;
+        break;
+    case WEATHER_FOG_HORIZONTAL:
+    case WEATHER_FOG_DIAGONAL: out->air = AIR_MIST; break;
+    }
+}
+
+''')
