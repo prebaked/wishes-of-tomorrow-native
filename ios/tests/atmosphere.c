@@ -14,6 +14,7 @@ static uint16_t pixels[W*H], first[W*H];
 static float solid_depth[W*H];
 #include "../../platform/field_light.h"
 #include "../../platform/field_water.h"
+#include "../../platform/field_edges.h"
 #include "../../platform/field_particles.h"
 
 static void reset(float depth)
@@ -72,6 +73,20 @@ int main(void)
     field_particles(pixels,inside,0,0);
     assert(!changed());
     check_particles();
+    reset(420);
+    for (int y=0;y<H;y++) for (int x=0;x<W;x++)
+        pixels[y*W+x]=(uint16_t)((x+y)%2 ? 0x7fff : 1);
+    memcpy(first,pixels,sizeof(first));
+    smooth_silhouettes(pixels,0);
+    assert(!memcmp(first,pixels,sizeof(first)));
+    reset(420);
+    for (int y=20;y<H;y++) for (int x=20;x<W;x++) {
+        solid_depth[y*W+x]=390;
+        pixels[y*W+x]=0x7fff;
+    }
+    smooth_silhouettes(pixels,0);
+    assert(pixels[20*W+20]>0 && pixels[20*W+20]<0x7fff);
+    assert(pixels[20*W+21]==0x7fff && pixels[19*W+21]==0);
     reset(400);
     has_water=1;
     water[2*W]=1;

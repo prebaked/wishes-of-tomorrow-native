@@ -1,0 +1,39 @@
+#ifndef WISHES_FIELD_EDGES_H
+#define WISHES_FIELD_EDGES_H
+
+/* Estimate diagonal coverage only where two geometry silhouettes meet.
+ * Never classify texture contrast alone as an edge. The sole exception
+ * is the black void framing interior floors, which has no depth break.
+ * Read all neighbors from the same unfiltered image. */
+static void smooth_silhouettes(uint16_t *pixels, int interior)
+{
+    static uint16_t source[W*H];
+    memcpy(source,pixels,sizeof(source));
+    for (int y=1;y<H-1;y++) {
+        for (int x=1;x<W-1;x++) {
+            int p=y*W+x;
+            if (wishes_layers[y][x]==254) continue;
+            float center=solid_depth[p];
+            int left=fabsf(solid_depth[p-1]-center)>5.0f;
+            int right=fabsf(solid_depth[p+1]-center)>5.0f;
+            int up=fabsf(solid_depth[p-W]-center)>5.0f;
+            int down=fabsf(solid_depth[p+W]-center)>5.0f;
+            if (interior) {
+                left |= (!source[p-1])!=(!source[p]);
+                right |= (!source[p+1])!=(!source[p]);
+                up |= (!source[p-W])!=(!source[p]);
+                down |= (!source[p+W])!=(!source[p]);
+            }
+            /* Only round a corner. Leave straight runs, fine poles and
+             * isolated one-pixel details at their original contrast. */
+            if (left==right || up==down) continue;
+            int dx=left ? -1 : 1, dy=up ? -W : W;
+            if (wishes_layers[y][x+dx]==254 || wishes_layers[y+dy/W][x]==254) continue;
+            float a=solid_depth[p+dx], b=solid_depth[p+dy];
+            if (fabsf(a-b)>4.0f || fabsf(solid_depth[p+dx+dy]-a)>5.0f) continue;
+            uint16_t adjacent=field_mix(source[p+dx],source[p+dy],16);
+            pixels[p]=field_mix(source[p],adjacent,9);
+        }
+    }
+}
+#endif

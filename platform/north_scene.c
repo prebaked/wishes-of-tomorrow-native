@@ -221,6 +221,7 @@ static uint16_t floor_at(struct scene *s,int x,int z)
 #include "field_light.h"
 #include "field_water.h"
 #include "field_particles.h"
+#include "field_edges.h"
 
 /* Ground is sampled at the ray-plane intersection across the entire map.
  * The full terrain texture includes the material under each modeled prop. */
@@ -320,6 +321,7 @@ static void diorama_frame(struct scene *s,unsigned tick,int fade,int colour,
     }
     light_terrain(pixels,air,tick);
     if (has_water) reflect_banks(pixels,tick);
+    smooth_silhouettes(pixels,air.air==AIR_STILL);
     field_particles(pixels,air,tick,slow_frames>=24u);
     wishes_diorama_actors(pixels,solid_depth,camera_x,camera_z,support);
     extern void WishesWildDraw(uint16_t *,int,int,const int16_t *,int,int) __attribute__((weak_import));
