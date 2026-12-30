@@ -137,7 +137,7 @@ void WishesAtmosphere(struct field_atmosphere *out)
     unsigned weather = GetCurrentWeather();
     unsigned light = gTimeBlend.altWeight;
     out->night = light < 256 ? 256 - light : 0;
-    out->village = layout == LAYOUT_MUNEN_VILLAGE;
+    out->village = layout == LAYOUT_MUNEN_VILLAGE || layout == LAYOUT_MUNEN_VILLAGE_ACT2;
     out->air = AIR_STILL;
     if (gMapHeader.mapType == MAP_TYPE_INDOOR || gMapHeader.mapType == MAP_TYPE_SECRET_BASE
         || gMapHeader.mapType == MAP_TYPE_UNDERGROUND || gMapHeader.mapType == MAP_TYPE_UNDERWATER)
@@ -146,6 +146,7 @@ void WishesAtmosphere(struct field_atmosphere *out)
     switch (layout)
     {
     case LAYOUT_MUNEN_VILLAGE:
+    case LAYOUT_MUNEN_VILLAGE_ACT2:
     case LAYOUT_MUNEN_VILLAGE_2:
     case LAYOUT_MELTING_MILE:
     case LAYOUT_MUNEN_LAKE:
@@ -194,7 +195,10 @@ void WishesAtmosphere(struct field_atmosphere *out)
     case WEATHER_RAIN_THUNDERSTORM:
     case WEATHER_RAIN: out->air = AIR_RAIN; break;
     case WEATHER_SNOW: out->air = AIR_SNOW; break;
-    case WEATHER_VOLCANIC_ASH: out->air = AIR_EMBERS; break;
+    case WEATHER_VOLCANIC_ASH:
+        if (out->air != AIR_LEAVES)
+            out->air = AIR_EMBERS;
+        break;
     case WEATHER_SANDSTORM:
         if (out->air != AIR_EMBERS)
             out->air = AIR_DUST;

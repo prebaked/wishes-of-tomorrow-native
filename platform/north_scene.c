@@ -219,11 +219,14 @@ static uint16_t floor_at(struct scene *s,int x,int z)
 }
 
 #include "field_light.h"
+#include "field_water.h"
 
 /* Ground is sampled at the ray-plane intersection across the entire map.
  * The full terrain texture includes the material under each modeled prop. */
 static void diorama_ground(struct scene *s,unsigned tick,uint16_t *pixels)
 {
+    has_water=0;
+    memset(water,0,sizeof(water));
     for (int y=0;y<H;++y) {
         float v=((float)y+0.5f-80.0f)/DIORAMA_FOCAL;
         float ray_h=DIORAMA_SIN+DIORAMA_COS*v;
@@ -245,6 +248,9 @@ static void diorama_ground(struct scene *s,unsigned tick,uint16_t *pixels)
                 uint16_t lower=floor_at(s,wx,wz);
                 if (lower&0x8000u) {
                     material=lower;
+                    has_water=1;
+                    water[pos]=1;
+                    water_depth[y]=dw;
                     unsigned wave=(unsigned)wx+tick/3u+(unsigned)(wz/4)%7u;
                     if (wave%57u<9u && ((unsigned)wz+wave/20u)%19u==0)
                         material=blend(material,0x7fff,3);
@@ -305,6 +311,7 @@ static void diorama_frame(struct scene *s,unsigned tick,int fade,int colour,
     struct field_atmosphere air = {0};
     if (WishesAtmosphere) WishesAtmosphere(&air);
     light_terrain(pixels,air,tick);
+    if (has_water) reflect_banks(pixels,tick);
     wishes_diorama_actors(pixels,solid_depth,camera_x,camera_z,support);
     extern void WishesWildDraw(uint16_t *,int,int,const int16_t *,int,int) __attribute__((weak_import));
     if (WishesWildDraw && !fade) {
