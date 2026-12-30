@@ -1,4 +1,4 @@
-# iOS development overlay · build 20
+# iOS development overlay · build 21
 
 The pre-change source is on ios/xd-build11-snapshot. This snapshot targets the assembly at cb7845f. The root build describes the pinned dependencies. The artwork, generated assets, game, SDL, signatures, device configuration and profiles stay local. The upstream licenses and credits in the root README apply.
 
@@ -20,22 +20,15 @@ For isolated ARM64 Mac replays install a native SDL2 dylib in game/build and run
 
 Wishes opens on the game title screen. Press Start or tap to reach the main menu. **Continue** opens your manual save. **Load Autosave** shows up to ten checkpoints, newest first, with the location and local time of each save. Use Up and Down to select, Left and Right to switch pages, A to load or B to go back. You can also tap an entry. Selecting a checkpoint returns directly to the field. A later in-game save commits the restored progress to your manual save.
 
-## Ambient Pokémon in build 20
+## Random wildlife in build 21
 
-The angled view uses 40 baby and first-stage Pokémon from the local game's follower sheets. The 185 scenery placements cover 22 distinct meshes and the second act of Munen. Species and perches are curated. Flights vary their rest times, and the field clock controls activity at dusk. These small background figures have no collisions, interactions, battle slots or Pokédex effects. Normal wild encounters and the original camera retain their existing rules.
+The angled view draws occasional visitors from 50 existing follower sheets. The 185 fixed placements from build 20 are gone. Each nearby area can stay quiet, host one visitor, or occasionally get a small group. Forests and parks are livelier than cities, caves and ruins. Indoor rooms, secret bases, enclosed trains, the station and a single-tile prototype remain quiet.
 
-| Place | What to watch for |
-| --- | --- |
-| Munen Village | Fletchling flies from a street lamp to the sign by the stairs. Pichu sits on another lamp near the lab. |
-| Munen riverbank | Azurill bounces near the bank while Spheal swims in the water. |
-| Munen Lake | A pair of Spheal slide across the ice at different speeds. |
-| Melting Mile | Hoppip drifts above the trail and Cottonee travel together. |
-| Walnut Woods | Swablu flies between the trees and the snow shelves. |
-| Star Summit | Three Cleffa dance together at night. |
-| National Park | Rowlet stays in the trees by day and glides at night. |
-| Shin-Tokyo | Pidove lands on rooftops and Joltik rests on metalwork. |
+The game supplies the current map, terrain, local encounter tables, weather and lighting. Species preferences and activity weights live in `platform/field_habitats.h`. The renderer samples positions on the actual mesh, checks the path, then chooses a visit length and a starting point in the action. You might catch a flight in progress, a landing, or just a short rest. Spheal can slide on ice, and a nighttime Cleffa visit can become a small dance. No particular appearance is guaranteed.
 
-From the repository root run `python3 ios/tests/habitats.py game` after assembling and baking the local game. It checks landing heights, bank and water placement, map bounds, warps and the starting positions of object events. The standalone atmosphere tests below exercise movement, both ends of flights, nighttime visibility, window masks, clipping and deterministic rendering with synthetic test art. The renderer takes its art from the existing game at runtime.
+The scheduler uses `arc4random_uniform` for each new visit and interval. It remembers both active and empty areas across nearby map connections. The field clock controls expiration, so leaving the camera still can reveal new activity. The decorations have no interactions, collisions, encounter slots, Pokédex effects or save data.
+
+From the repository root run `python3 ios/tests/habitats.py game` after assembling and baking the game to validate map geometry and species coverage. The standalone atmosphere suite below exercises timing, movement, habitat rules, quiet intervals, clock rollover, window masks and clipping. Only the test harness uses a repeatable random source.
 
 ## Field rendering in build 19
 
