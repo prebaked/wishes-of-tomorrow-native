@@ -16,13 +16,10 @@ static float eased(float t)
 }
 
 static struct sighting locate_visitor(const struct patch *v, unsigned tick,
-                                      unsigned night, unsigned index)
+                                      unsigned night)
 {
     const float tau=6.28318531f;
-    /* Different activity clocks for individual sites. Change the length
-     * of each stop without changing either endpoint or the game RNG. */
-    unsigned phase=particle_seed(index+178u);
-    if (v->kind==FAUNA_COTTONEE) phase=127; /* traveling pair */
+    unsigned phase=v->phase;
     unsigned beat=tick+phase;
     float t=(float)(beat%v->span)/(float)v->span;
     float u=t*2.0f;
@@ -30,7 +27,7 @@ static struct sighting locate_visitor(const struct patch *v, unsigned tick,
     if (returning) u-=1.0f;
     float fraction=0, altitude=0, sx=0, sz=0;
     unsigned face=0, step=0, submerged=0;
-    unsigned opacity=v->cycle==SUN ? (256u-night)/8u : v->cycle==MOON ? night/8u : 32u;
+    unsigned opacity=32;
     int moving=0;
     switch (v->action) {
     case FLIGHT: {
@@ -90,8 +87,7 @@ static struct sighting locate_visitor(const struct patch *v, unsigned tick,
         submerged=(unsigned)(3.5f+1.5f*sinf(4.0f*tau*t));
         break;
     case CIRCLE: {
-        float theta=tau*((float)(tick%v->span)/(float)v->span+
-                         (float)(index%3u)/3.0f);
+        float theta=tau*t;
         sx=(float)v->rise*cosf(theta);
         sz=(float)v->rise*0.68f*sinf(theta);
         altitude=3.0f*fabsf(sinf(4*theta));
@@ -106,7 +102,7 @@ static struct sighting locate_visitor(const struct patch *v, unsigned tick,
     if (moving) face=((v->end_x>v->x)!=returning) ? 2u : 1u;
     else if (!face && beat%251u<70u) face=1u+(beat/251u)%2u;
     if (returning) fraction=1.0f-fraction;
-    if (v->kind==FAUNA_ROWLET) {
+    if (v->kind==FAUNA_ROWLET && v->action==FLIGHT) {
         float awake=eased(fminf(1.0f,(float)night/128.0f));
         fraction*=awake;
         altitude*=awake;
@@ -138,20 +134,20 @@ static void paint_visitor(uint16_t *pixels, const struct patch *v, struct sighti
     struct diorama_point foot=diorama_project(a.x,a.ground,a.z);
     int base=(int)floorf(foot.y), mid=(int)floorf(foot.x);
     unsigned dim=(unsigned)fminf(7.0f,(a.h-a.ground)*0.11f);
-    int swim=v->action==SWIM;
+    int swim=v->action==SWIM && a.submerged;
     if (swim) {
         int r=4+(int)(tick/8u%6u);
         for (int i=-r;i<=r;++i) {
             int j=i*i<r*r/2 ? 2 : 1;
-            speck(pixels,mid+i,base+j,foot.d-5,0x7ffb,(unsigned)(11-r));
-            speck(pixels,mid+i,base-j,foot.d-5,0x7ffb,(unsigned)(11-r));
+            speck(pixels,mid+i,base+j,foot.d-5,0x7ffb,(unsigned)(11-r)*a.opacity/32u);
+            speck(pixels,mid+i,base-j,foot.d-5,0x7ffb,(unsigned)(11-r)*a.opacity/32u);
         }
     } else {
         for (int i=-4;i<=4;++i)
             speck(pixels,mid+i,base,foot.d-3,0x1c64,
                   (12u-dim)*(5u-(unsigned)abs(i))*a.opacity/160u);
     }
-    if (v->kind==FAUNA_MAGBY || v->kind==FAUNA_CHINGLING) {
+    if (v->kind==FAUNA_MAGBY || v->kind==FAUNA_CHINGLING || v->kind==FAUNA_CHINCHOU) {
         unsigned strength=night*a.opacity/(32u*34u);
         for (int j=-8;j<=8;j++) for (int i=-8;i<=8;i++) {
             int f=64-j*j-i*i;
@@ -175,26 +171,198 @@ static void paint_visitor(uint16_t *pixels, const struct patch *v, struct sighti
     }
 }
 
-static void habitat_pass(uint16_t *pixels, unsigned tick, unsigned night,
-                         int map, int cx, int cz)
+/* Validate both travel directions and the resting footprint. A valid
+ * endpoint alone cannot guarantee that the path clears a tree or a door. */
+static int path_clear(const struct terrain *m,const struct patch *v,unsigned night)
 {
-    /* Both versions of Munen have the same baked mesh. */
-    int storm=map==814;
-    if (storm) map=786;
-    for (unsigned i=0;i<sizeof(habitats)/sizeof(*habitats);++i) {
-        const struct patch *v=&habitats[i];
-        if (v->map!=map) continue;
-        if (storm && (v->action==DRIFT || v->action==CIRCLE)) continue;
-        struct sighting a=locate_visitor(v,tick,night,i);
-        a.x-=(float)cx;
-        a.z-=(float)cz;
-        if (fabsf(a.x)<185 && a.z<170 && a.z> -160)
-            paint_visitor(pixels,v,a,tick,night);
+    if (v->action==WATCH) return 1;
+    int last=-1;
+    unsigned flags=0;
+    for (unsigned t=0;t<v->span;t+=2) {
+        struct sighting a=locate_visitor(v,t,night);
+        int x=(int)roundf(a.x), z=(int)roundf(a.z);
+        if (x<3 || z<3 || x>=m->w-3 || z>=m->h-3) return 0;
+        int tile=(z/16)*m->w+x/16;
+        if (tile!=last) { last=tile; flags=site_flags(m,x,z); }
+        if (flags&FORBIDDEN) return 0;
+        int top=surface_at(m,x,z);
+        if (v->action==FLIGHT || v->action==DRIFT) {
+            if ((float)top>a.h+1.0f) return 0;
+        } else if (v->action==SWIM) {
+            if (!(flags&POOL) || (flags&OBSTACLE) || top>3 || (v->h<0 && !(m->floor[z*m->w+x]&0x8000u))) return 0;
+        } else if (top>3 || (flags&(OBSTACLE|POOL)) || (v->action==SKATE && !(flags&FROST)))
+            return 0;
+    }
+    return 1;
+}
+
+static int route(const struct terrain *m,struct site a,struct patch *v,unsigned night)
+{
+    v->phase=draw(1000000);
+    v->span=310+draw(350);
+    v->rise=4+draw(6);
+    v->x=a.x; v->z=a.z; v->h=a.h;
+    v->end_x=a.x; v->end_z=a.z; v->end_h=a.h;
+    if (v->action==WATCH) return 1;
+    if (v->action==CIRCLE) {
+        v->rise=12+draw(9);
+        return path_clear(m,v,night);
+    }
+    if (v->action==DRIFT) {
+        v->h=a.h+21+(int)draw(24);
+        v->rise=6+draw(15);
+    }
+    for (int attempt=0;attempt<10;++attempt) {
+        int distance=13+(int)draw(31), spread=12;
+        if (v->action==DRIFT || v->action==FLIGHT) {
+            distance=44+(int)draw(112);
+            spread=54;
+        } else if (v->action==SWIM || v->action==SKATE) distance=29+(int)draw(75);
+        int x=a.x+(draw(2) ? distance : -distance);
+        int z=a.z+(int)draw(2u*(unsigned)spread+1u)-spread;
+        struct site b=sample_site(m,x,z);
+        if (b.flags&FORBIDDEN) continue;
+        if (v->action==FLIGHT) {
+            if (!(b.flags&OBSTACLE) || b.h<9) continue;
+            v->rise=25+draw(31);
+        } else if (v->action==DRIFT) {
+            b.h+=22+(int)draw(26);
+        } else if (v->action==SWIM) {
+            if (!(b.flags&POOL) || b.h!=a.h) continue;
+        } else if (b.h!=a.h || b.flags&(POOL|OBSTACLE)) continue;
+        v->end_x=b.x; v->end_z=b.z; v->end_h=b.h;
+        if (path_clear(m,v,night)) return 1;
+    }
+    if (v->action==DRIFT || v->action==SWIM) return 0;
+    v->end_x=v->x; v->end_z=v->z; v->end_h=v->h;
+    v->action=WATCH;
+    return 1;
+}
+
+static void companions(struct visit *visit,const struct terrain *m,unsigned night)
+{
+    const struct patch *leader=visit->group;
+    int ring=leader->action==CIRCLE;
+    unsigned want=ring ? 3u : (draw(100)<(activity[m->region.biome]/3u+3u) ? 2u : 1u);
+    if (!ring && (leader->action==FLIGHT || leader->action==WATCH || leader->action==BURROW)) return;
+    for (unsigned i=1;i<want;++i) {
+        struct patch copy=*leader;
+        if (ring) copy.phase+=i*copy.span/3;
+        else {
+            int offset=draw(2) ? 16 : -16;
+            copy.z+=offset;
+            copy.end_z+=offset;
+            copy.phase+=draw(32);
+        }
+        if (!path_clear(m,&copy,night)) break;
+        visit->group[visit->count++]=copy;
     }
 }
 
-static void field_wildlife(uint16_t *pixels, unsigned tick, unsigned night)
+/* Cache quiet sectors too. Crossing a seam, turning back or opening a
+ * menu must not provide another roll every frame. All intervals are in
+ * visible field frames. No device time, saved state or battle RNG. */
+static struct visit *area_for(unsigned key,int x,int z,unsigned now)
 {
-    habitat_pass(pixels,tick,night,active,camera_x,camera_z);
+    struct visit *oldest=population;
+    for (unsigned i=0;i<CACHE_SIZE;++i) {
+        struct visit *v=population+i;
+        if (v->valid && v->key==key && v->x==x && v->z==z) {
+            v->seen=now;
+            return v;
+        }
+        if (!v->valid || (oldest->valid && now-v->seen>now-oldest->seen)) oldest=v;
+    }
+    *oldest=(struct visit){.key=key,.seen=now,.x=x,.z=z,.valid=1};
+    return oldest;
+}
+
+static void schedule_visit(struct visit *visit,const struct terrain *m,unsigned now,unsigned night)
+{
+    int first=!visit->gap;
+    int w=m->w-visit->x, h=m->h-visit->z;
+    if (w>AREA_W) w=AREA_W;
+    if (h>AREA_H) h=AREA_H;
+    unsigned rate=activity[m->region.biome];
+    if (m->region.storm) rate=rate*3/5;
+    if (night>160 && m->region.biome!=CAVERN && m->region.biome!=BEYOND &&
+        m->region.biome!=SUMMIT && m->region.biome!=REEF) rate=rate*4/5;
+    unsigned coverage=(unsigned)(w*h)*100u/(AREA_W*AREA_H);
+    rate=rate*(coverage+15u)/115u;
+    visit->count=0;
+    visit->duration=0;
+    visit->start=now;
+    visit->gap=240+draw(550);
+    if (w<16 || h<16 || !rate || draw(100)>=rate) return;
+    uint64_t residents=WishesResidents(m->region.key,night);
+    for (int attempt=0;attempt<14;++attempt) {
+        int x=visit->x+4+(int)draw((unsigned)w-8u);
+        int z=visit->z+4+(int)draw((unsigned)h-8u);
+        struct site a=sample_site(m,x,z);
+        if (a.flags&FORBIDDEN) continue;
+        /* Avoid filling the back of an unbroken wall, and favor cover
+         * over open paths. Allow the occasional high canopy perch. */
+        if (a.flags&OBSTACLE && a.h<25 && !(a.flags&POOL) &&
+            surface_at(m,x,z+16)>=a.h && surface_at(m,x-16,z)>=a.h &&
+            surface_at(m,x+16,z)>=a.h) continue;
+        if ((a.flags&OBSTACLE) && a.h<25 && draw(100)<33) continue;
+        if (!a.flags && draw(100)<20) continue;
+        /* Neighboring sectors may both be active. Avoid placing a new
+         * visitor on top of another visitor's resting place. */
+        int crowded=0;
+        for (unsigned i=0;i<CACHE_SIZE;++i) {
+            const struct visit *other=population+i;
+            if (other==visit || !other->valid || other->key!=visit->key ||
+                now-other->start>=other->duration) continue;
+            for (unsigned j=0;j<other->count;++j) {
+                const struct patch *p=other->group+j;
+                if ((abs(p->x-a.x)<32 && abs(p->z-a.z)<26) ||
+                    (abs(p->end_x-a.x)<32 && abs(p->end_z-a.z)<26)) crowded=1;
+            }
+        }
+        if (crowded) continue;
+        enum field_kind k=choose_species(m,a,night,residents);
+        if (k==FAUNA_COUNT) continue;
+        struct patch *v=visit->group;
+        *v=(struct patch){.kind=k,.action=choose_habit(k,a,night)};
+        if (!route(m,a,v,night)) continue;
+        visit->count=1;
+        companions(visit,m,night);
+        /* Storms shorten visits. Cover offers longer undisturbed stays.
+         * Each visitor has its own speed, starting phase and stop length. */
+        unsigned shelter=(a.flags&(GREEN|OBSTACLE)) ? 180u : 0u;
+        visit->duration=230+draw(420+3*rate+shelter);
+        if (v->action==WATCH) visit->duration+=draw(410);
+        if (m->region.storm) visit->duration=visit->duration*3u/4u;
+        if (first) visit->start-=draw(visit->duration);
+        return;
+    }
+}
+
+static void habitat_pass(uint16_t *pixels,unsigned now,unsigned night,
+                         const struct terrain *m,int cx,int cz)
+{
+    if (!m->surface || !activity[m->region.biome]) return;
+    int x0=cx>300 ? (cx-300)/AREA_W*AREA_W : 0;
+    int z0=cz>205 ? (cz-205)/AREA_H*AREA_H : 0;
+    for (int z=z0;z<m->h && z<=cz+245;z+=AREA_H) {
+        for (int x=x0;x<m->w && x<=cx+300;x+=AREA_W) {
+            struct visit *v=area_for(m->region.key,x,z,now);
+            if (now-v->start>=v->duration+v->gap) schedule_visit(v,m,now,night);
+            unsigned age=now-v->start;
+            if (age>=v->duration) continue;
+            unsigned opacity=age<32 ? age : v->duration-age<32 ? v->duration-age : 32;
+            for (unsigned i=0;i<v->count;++i) {
+                const struct patch *p=v->group+i;
+                struct sighting a=locate_visitor(p,age,night);
+                a.opacity=opacity;
+                if (m->region.biome==REEF) a.submerged=0;
+                a.x-=(float)cx;
+                a.z-=(float)cz;
+                if (fabsf(a.x)<185 && a.z<175 && a.z> -160)
+                    paint_visitor(pixels,p,a,age,night);
+            }
+        }
+    }
 }
 #endif

@@ -1,5 +1,6 @@
 /* Run without a game, GPU, or save. See ios/README.md. */
 #include <assert.h>
+#include <limits.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -17,6 +18,13 @@ static float solid_depth[W*H];
 #include "../../platform/field_water.h"
 #include "../../platform/field_edges.h"
 #include "../../platform/field_particles.h"
+#define WISHES_TEST_RANDOM
+static unsigned draw_count;
+static unsigned draw(unsigned bound)
+{
+    assert(bound);
+    return particle_seed(++draw_count)%bound;
+}
 #include "../../platform/field_wildlife.h"
 
 /* Synthetic test art keeps the standalone suite independent of the game. */
@@ -33,47 +41,86 @@ const struct field_art *WishesAmbientArt(enum field_kind kind)
     return &art;
 }
 
-static void check_routes(void)
+static unsigned fake_flags;
+unsigned WishesSite(const struct field_region *region,int x,int z)
 {
-    unsigned counts[FAUNA_COUNT]={0};
-    for (unsigned i=0;i<sizeof(habitats)/sizeof(*habitats);++i) {
-        const struct patch *v=habitats+i;
-        assert((unsigned)v->kind<FAUNA_COUNT && v->span>0);
-        ++counts[v->kind];
-        unsigned takeoff=0, landing=0, rest=0;
-        unsigned night=v->cycle==SUN ? 0 : 256;
-        struct sighting prev=locate_visitor(v,0,night,i);
-        for (unsigned t=1;t<=v->span;++t) {
-            struct sighting a=locate_visitor(v,t,night,i);
-            assert(a.face<3 && a.step<2 && a.opacity==32);
-            assert(fabsf(a.x-prev.x)<4 && fabsf(a.z-prev.z)<4 && fabsf(a.h-prev.h)<4);
-            if (v->action==FLIGHT) {
-                if (a.x==(float)v->x && a.h==(float)v->h) ++rest;
-                if (a.x==(float)v->end_x && a.h==(float)v->end_h) ++landing;
-                if (a.h>fmaxf((float)v->h,(float)v->end_h)+2) ++takeoff;
-            }
-            if (v->kind==FAUNA_ROWLET) {
-                struct sighting day=locate_visitor(v,t,0,i);
-                assert(day.x==(float)v->x && day.z==(float)v->z && day.h==(float)v->h);
-            }
-            if (v->cycle!=ALWAYS) assert(!locate_visitor(v,t,256u-night,i).opacity);
-            prev=a;
-        }
-        if (v->action==FLIGHT) assert(takeoff && landing && rest);
-        for (unsigned tick=0;tick<257;tick+=32) {
-            camera_x=v->x;
-            camera_z=v->z;
-            memset(wishes_layers,254,sizeof(wishes_layers));
-            memset(pixels,0,sizeof(pixels));
-            for (int j=0;j<W*H;++j) solid_depth[j]=480;
-            habitat_pass(pixels,~0u-tick,tick,v->map,camera_x,camera_z);
-            for (int j=0;j<W*H;++j) assert(!pixels[j]);
-            memset(wishes_layers,0,sizeof(wishes_layers));
-        }
-    }
-    for (unsigned k=0;k<FAUNA_COUNT;k++) assert(counts[k]);
+    (void)region;
+    assert(x>=0 && z>=0);
+    return fake_flags;
+}
+uint64_t WishesResidents(unsigned key,unsigned night)
+{
+    (void)key; (void)night;
+    return 0;
 }
 
+static uint16_t land[AREA_H*AREA_W];
+static uint8_t surface[AREA_H*AREA_W];
+
+static void check_routes(void)
+{
+    struct terrain m={{27,GARDEN,NULL,0},AREA_W,AREA_H,land,surface};
+    struct visit v={0};
+    unsigned totals[BIOME_COUNT]={0}, diversity[FAUNA_COUNT]={0};
+    unsigned actions[9]={0}, grouped=0, short_visits=0, long_visits=0;
+    for (unsigned k=0;k<FAUNA_COUNT;k++) assert(preferences[k].zones);
+    for (int b=0;b<BIOME_COUNT;b++) {
+        m.region.biome=(enum biome)b;
+        for (unsigned test=0;test<600;test++) {
+            unsigned night=(test%2)*256;
+            fake_flags=test%5==1 ? OBSTACLE : 0;
+            memset(surface,fake_flags ? 32 : 0,sizeof(surface));
+            schedule_visit(&v,&m,40,night);
+            if (b==SHELTER) assert(!v.count);
+            if (!v.count) continue;
+            assert(v.count<=FLOCK && v.duration>0 && v.gap>=240);
+            ++totals[b];
+            grouped+=v.count>1;
+            short_visits+=v.duration<400;
+            long_visits+=v.duration>750;
+            for (unsigned j=0;j<v.count;j++) {
+                const struct patch *p=v.group+j;
+                assert((unsigned)p->kind<FAUNA_COUNT);
+                ++diversity[p->kind];
+                ++actions[p->action];
+                if (b==REEF) assert(preferences[p->kind].niche==FISH);
+                if (p->action==SWIM) assert(b==REEF || b==SPRING);
+                if (p->action==FLIGHT) assert(p->h==32 && p->end_h==32);
+                if (p->kind==FAUNA_CLEFFA) assert(night);
+                if (p->kind==FAUNA_ROWLET && !night) assert(p->action==WATCH);
+                struct sighting a=locate_visitor(p,0,night);
+                for (unsigned t=1;t<=p->span;++t) {
+                    struct sighting q=locate_visitor(p,t,night);
+                    assert(q.face<3 && q.step<2);
+                    assert(fabsf(q.x-a.x)<5 && fabsf(q.z-a.z)<5 && fabsf(q.h-a.h)<5);
+                    a=q;
+                }
+            }
+        }
+    }
+    assert(totals[GARDEN]>totals[METROPOLIS]*2 && totals[WOODS]>totals[DUNES]*2);
+    assert(grouped && short_visits && long_visits);
+    for (unsigned i=0;i<9;i++) assert(actions[i]);
+    unsigned kinds=0;
+    for (unsigned i=0;i<FAUNA_COUNT;i++) kinds+=diversity[i]>0;
+    assert(kinds>=40);
+    fake_flags=FORBIDDEN;
+    for (int i=0;i<100;i++) { schedule_visit(&v,&m,500,0); assert(!v.count); }
+    fake_flags=0;
+    memset(surface,0,sizeof(surface));
+    m.region.biome=GARDEN;
+    struct visit *current=area_for(27,0,0,~0u-10);
+    do { schedule_visit(current,&m,~0u-10,0); } while (!current->count);
+    unsigned count=draw_count;
+    habitat_pass(pixels,15,0,&m,90,80);
+    habitat_pass(pixels,16,0,&m,94,84);
+    assert(count==draw_count);
+    assert(area_for(28,0,0,16)!=current);
+    unsigned expiry=current->start+current->duration+current->gap;
+    habitat_pass(pixels,expiry,0,&m,90,80);
+    assert(draw_count>count && current->start==expiry);
+    memset(population,0,sizeof(population));
+}
 static void reset(float depth)
 {
     memset(pixels,0,sizeof(pixels));
@@ -131,28 +178,24 @@ int main(void)
     assert(!changed());
     check_particles();
     check_routes();
-    active=786;
-    camera_x=260;
-    camera_z=345;
+    struct patch bird={.kind=FAUNA_FLETCHLING,.action=WATCH,.span=400};
+    struct sighting pose=locate_visitor(&bird,60,256);
     reset(1);
-    field_wildlife(pixels,60,256);
+    paint_visitor(pixels,&bird,pose,60,256);
     assert(!changed());
     reset(480);
-    field_wildlife(pixels,60,256);
+    paint_visitor(pixels,&bird,pose,60,256);
     assert(changed()>0 && changed()<500);
     memcpy(first,pixels,sizeof(first));
     reset(480);
-    field_wildlife(pixels,60,256);
+    paint_visitor(pixels,&bird,pose,60,256);
     assert(!memcmp(first,pixels,sizeof(first)));
     reset(480);
     memset(wishes_layers,254,sizeof(wishes_layers));
-    field_wildlife(pixels,60,256);
+    paint_visitor(pixels,&bird,pose,60,256);
     assert(!changed());
     memset(wishes_layers,0,sizeof(wishes_layers));
     active=54;
-    reset(480);
-    field_wildlife(pixels,60,256);
-    assert(!changed());
     camera_x=camera_z=0;
     reset(420);
     for (int y=0;y<H;y++) for (int x=0;x<W;x++)

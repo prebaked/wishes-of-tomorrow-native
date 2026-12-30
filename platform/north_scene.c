@@ -84,7 +84,7 @@ static void load(struct scene *s,const char *directory)
 enum { MAX_LINKS=16 };
 extern int WishesNeighbors(int *,int) __attribute__((weak_import));
 static struct scene cache[MAX_LINKS+1];
-static struct {struct scene *map; int x,z;} links[MAX_LINKS];
+static struct {struct scene *map; int x,z,link;} links[MAX_LINKS];
 static int num_links;
 static int requested[1+MAX_LINKS*3], requested_count;
 
@@ -122,6 +122,7 @@ static struct scene *current_map(int id)
         struct scene *neighbor=lookup(a[0]);
         if (neighbor && neighbor->floor && neighbor->solids) {
             links[num_links].map=neighbor;
+            links[num_links].link=i;
             links[num_links].x=a[1]; links[num_links].z=a[2];
             ++num_links;
         }
@@ -224,6 +225,15 @@ static uint16_t floor_at(struct scene *s,int x,int z)
 #include "field_edges.h"
 #include "field_wildlife.h"
 
+static void draw_wildlife(struct scene *s,uint16_t *pixels,unsigned now,unsigned night,
+                          int link,int x,int z)
+{
+    struct field_region region=WishesRegion(link);
+    if (!activity[region.biome]) return;
+    struct terrain m={region,(int)s->w,(int)s->h,s->floor,wishes_surface(s->solids)};
+    habitat_pass(pixels,now,night,&m,x,z);
+}
+
 /* Ground is sampled at the ray-plane intersection across the entire map.
  * The full terrain texture includes the material under each modeled prop. */
 static void diorama_ground(struct scene *s,unsigned tick,uint16_t *pixels)
@@ -323,12 +333,14 @@ static void diorama_frame(struct scene *s,unsigned tick,int fade,int colour,
     light_terrain(pixels,air,tick);
     if (has_water) reflect_banks(pixels,tick);
     smooth_silhouettes(pixels,air.air==AIR_STILL);
-    field_wildlife(pixels,tick,air.night);
+    static unsigned field_clock;
+    ++field_clock;
+    draw_wildlife(s,pixels,field_clock,air.night,-1,camera_x,camera_z);
     for (int k=0;k<num_links;k++) {
         struct scene *neighbor=links[k].map;
         int x=camera_x-links[k].x, z=camera_z-links[k].z;
-        if (x>=-185 && x<(int)neighbor->w+185 && z>=-170 && z<(int)neighbor->h+170)
-            habitat_pass(pixels,tick,air.night,neighbor->id,x,z);
+        if (x>=-300 && x<(int)neighbor->w+300 && z>=-245 && z<(int)neighbor->h+205)
+            draw_wildlife(neighbor,pixels,field_clock,air.night,links[k].link,x,z);
     }
     field_particles(pixels,air,tick,slow_frames>=24u);
     wishes_diorama_actors(pixels,solid_depth,camera_x,camera_z,support);

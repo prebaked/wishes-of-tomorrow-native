@@ -11,17 +11,18 @@
  * for an outdoor counterpart, or omit the map type altogether. */
 static enum biome AmbientBiome(const struct MapHeader *m)
 {
+    if (!m->mapLayout || m->mapLayout->width*m->mapLayout->height<4) return SHELTER;
     switch (m->mapLayoutId) {
     case LAYOUT_SHINKANSEN_INTERIOR: case LAYOUT_SHINKANSEN_INTERIOR_ACT2:
     case LAYOUT_NEW_MAP: case LAYOUT_SHIN_TOKYO_STATION: return SHELTER;
     case LAYOUT_MUNEN_VILLAGE_2: return SNOWFIELD;
     case LAYOUT_MELTING_MILE: return SNOWFIELD;
-    case LAYOUT_MUNEN_LAKE: return FROZEN;
+    case LAYOUT_SHOAL_CAVE_LOW_TIDE_ICE_ROOM: case LAYOUT_MUNEN_LAKE: return FROZEN;
     case LAYOUT_WALNUT_WOODS: case LAYOUT_MEGA_DIMENSION_WALNUT_WOODS: return PINES;
     case LAYOUT_NORTHWIND_CAVERN: return CAVERN;
     case LAYOUT_DOJO: return TRAINING;
     case LAYOUT_TORII: case LAYOUT_DRAGON_KEEPER: return SHRINE;
-    case LAYOUT_HOT_SPRING: return COAST;
+    case LAYOUT_HOT_SPRING: return SPRING;
     case LAYOUT_ASHLANDS_DESERT: return DUNES;
     case LAYOUT_MEGA_DIMENSION_STAR_SUMMIT: return SUMMIT;
     case LAYOUT_MEGA_DIMENSION_ASHLANDS: return ASH;
@@ -39,8 +40,10 @@ static enum biome AmbientBiome(const struct MapHeader *m)
     case MAPSEC_STAR_SUMMIT: return SUMMIT;
     case MAPSEC_ASHLANDS: case MAPSEC_MT_CHIMNEY: case MAPSEC_FIERY_PATH:
     case MAPSEC_MAGMA_HIDEOUT: return ASH;
-    case MAPSEC_DESERT_RUINS: case MAPSEC_MIRAGE_TOWER: return DUNES;
-    case MAPSEC_TRADEWIND_TOWN: case MAPSEC_NEW_MAUVILLE: return METROPOLIS;
+    case MAPSEC_DESERT_UNDERPASS: case MAPSEC_DESERT_RUINS: case MAPSEC_MIRAGE_TOWER: return DUNES;
+    case MAPSEC_TRADEWIND_TOWN: return METROPOLIS;
+    case MAPSEC_NEW_MAUVILLE: case MAPSEC_ABANDONED_SHIP: case MAPSEC_AQUA_HIDEOUT:
+        return RUINS;
     case MAPSEC_DISTORTION_WORLD: case MAPSEC_MEGA_DIMENSION: return BEYOND;
     case MAPSEC_SENNEN_LINE: case MAPSEC_MUNEN_VILLAGE: case MAPSEC_FROSTWOOD_TOWN: return VILLAGE;
     }
