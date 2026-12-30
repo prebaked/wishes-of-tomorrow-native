@@ -3,6 +3,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "../../platform/atmosphere.h"
 #include "../../platform/diorama.h"
@@ -16,6 +17,7 @@ static float solid_depth[W*H];
 #include "../../platform/field_water.h"
 #include "../../platform/field_edges.h"
 #include "../../platform/field_particles.h"
+#include "../../platform/field_wildlife.h"
 
 static void reset(float depth)
 {
@@ -73,6 +75,20 @@ int main(void)
     field_particles(pixels,inside,0,0);
     assert(!changed());
     check_particles();
+    active=786;
+    camera_x=260;
+    camera_z=345;
+    reset(1);
+    field_wildlife(pixels,60,256);
+    assert(!changed());
+    reset(480);
+    field_wildlife(pixels,60,256);
+    assert(changed()>0 && changed()<150);
+    active=54;
+    reset(480);
+    field_wildlife(pixels,60,256);
+    assert(!changed());
+    camera_x=camera_z=0;
     reset(420);
     for (int y=0;y<H;y++) for (int x=0;x<W;x++)
         pixels[y*W+x]=(uint16_t)((x+y)%2 ? 0x7fff : 1);
