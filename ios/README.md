@@ -1,4 +1,4 @@
-# iOS development overlay · build 17
+# iOS development overlay · build 18
 
 The pre-change source is on ios/xd-build11-snapshot. This snapshot targets the assembly at cb7845f. The root build describes the pinned dependencies. The artwork, generated assets, game, SDL, signatures, device configuration and profiles stay local. The upstream licenses and credits in the root README apply.
 
@@ -19,6 +19,21 @@ For isolated ARM64 Mac replays install a native SDL2 dylib in game/build and run
 ## Starting the game
 
 Wishes opens on the game title screen. Press Start or tap to reach the main menu. **Continue** opens your manual save. **Load Autosave** shows up to ten checkpoints, newest first, with the location and local time of each save. Use Up and Down to select, Left and Right to switch pages, A to load or B to go back. You can also tap an entry. Selecting a checkpoint returns directly to the field. A later in-game save commits the restored progress to your manual save.
+
+## Voxel atmosphere in build 18
+
+The angled field view reads the game’s existing daylight blend and weather. In Munen Village, look for warm windowpanes and street lamps after dusk. Watch the bank reflected in the marked water below the main house. Look for drifting flakes and swaying conifer tips along Melting Mile, falling leaves and evening fireflies on Celebi Island, and embers in the Ashlands. Shadows soften with height. The effects are drawn before actors and the native window mask is restored at the end of the frame.
+
+The particle count drops under sustained renderer load and recovers as frame time improves. The field camera still tracks the original scroll at the same speed. No new save fields, extra controls or regenerated artwork are needed. The alternate camera and original field remain available with the existing shortcuts.
+
+Run the standalone renderer checks from the repository root with Clang on macOS.
+
+```sh
+clang -std=c17 -O1 -Wall -Wextra -Wconversion -Werror -fsanitize=address,undefined ios/tests/atmosphere.c -o /tmp/wishes-atmosphere
+/tmp/wishes-atmosphere
+```
+
+These checks cover color arithmetic, repeatability, the reduced particle budget, depth rejection and shoreline occlusion. To test the whole game, use the field and story replays below. For visual review, compare the village by day and night, then open the pause menu, enter a building and switch back to the original field.
 
 ### Build 17 validation
 
