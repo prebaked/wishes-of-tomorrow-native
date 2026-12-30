@@ -1,4 +1,4 @@
-# iOS development overlay · build 19
+# iOS development overlay · build 20
 
 The pre-change source is on ios/xd-build11-snapshot. This snapshot targets the assembly at cb7845f. The root build describes the pinned dependencies. The artwork, generated assets, game, SDL, signatures, device configuration and profiles stay local. The upstream licenses and credits in the root README apply.
 
@@ -20,13 +20,30 @@ For isolated ARM64 Mac replays install a native SDL2 dylib in game/build and run
 
 Wishes opens on the game title screen. Press Start or tap to reach the main menu. **Continue** opens your manual save. **Load Autosave** shows up to ten checkpoints, newest first, with the location and local time of each save. Use Up and Down to select, Left and Right to switch pages, A to load or B to go back. You can also tap an entry. Selecting a checkpoint returns directly to the field. A later in-game save commits the restored progress to your manual save.
 
+## Ambient Pokémon in build 20
+
+The angled view uses 40 baby and first-stage Pokémon from the local game's follower sheets. The 185 scenery placements cover 22 distinct meshes and the second act of Munen. Species and perches are curated. Flights vary their rest times, and the field clock controls activity at dusk. These small background figures have no collisions, interactions, battle slots or Pokédex effects. Normal wild encounters and the original camera retain their existing rules.
+
+| Place | What to watch for |
+| --- | --- |
+| Munen Village | Fletchling flies from a street lamp to the sign by the stairs. Pichu sits on another lamp near the lab. |
+| Munen riverbank | Azurill bounces near the bank while Spheal swims in the water. |
+| Munen Lake | A pair of Spheal slide across the ice at different speeds. |
+| Melting Mile | Hoppip drifts above the trail and Cottonee travel together. |
+| Walnut Woods | Swablu flies between the trees and the snow shelves. |
+| Star Summit | Three Cleffa dance together at night. |
+| National Park | Rowlet stays in the trees by day and glides at night. |
+| Shin-Tokyo | Pidove lands on rooftops and Joltik rests on metalwork. |
+
+From the repository root run `python3 ios/tests/habitats.py game` after assembling and baking the local game. It checks landing heights, bank and water placement, map bounds, warps and the starting positions of object events. The standalone atmosphere tests below exercise movement, both ends of flights, nighttime visibility, window masks, clipping and deterministic rendering with synthetic test art. The renderer takes its art from the existing game at runtime.
+
 ## Field rendering in build 19
 
 The camera now applies the connection offset as the map changes. The northern and eastern connections of Melting Mile are covered in both directions by a frame-difference test. Run `python3 tests/crossings.py /path/to/disposable/profile` from the iOS directory after building the Mac test executable. Use an ordinary manual save past the introduction with the same save and clock files as the other field tests.
 
 The two dining guests in the starting house sit above the chair cushions. Outdoor characters recover some of their original palette at night and retain a cool tint. The angled view anchors small light sources to the lantern fixtures in Munen, Frostwood and Shin-Tokyo. Silhouette smoothing runs on the terrain before characters and menus. It leaves straight lines and same-depth texture contrast alone.
 
-Tiny noninteractive finches, moths and skippers are drawn as ambient scenery in selected areas. They are independent of object events, walking collisions, saves, RNG and wild encounters. For a quick check, walk south of the main house in Munen and watch the roadside below the stairs.
+Build 20 replaces the three original wildlife placeholders from build 19.
 
 ## Voxel atmosphere in build 18
 
