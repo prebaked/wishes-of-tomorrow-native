@@ -1,4 +1,4 @@
-# iOS development overlay · build 18
+# iOS development overlay · build 19
 
 The pre-change source is on ios/xd-build11-snapshot. This snapshot targets the assembly at cb7845f. The root build describes the pinned dependencies. The artwork, generated assets, game, SDL, signatures, device configuration and profiles stay local. The upstream licenses and credits in the root README apply.
 
@@ -19,6 +19,14 @@ For isolated ARM64 Mac replays install a native SDL2 dylib in game/build and run
 ## Starting the game
 
 Wishes opens on the game title screen. Press Start or tap to reach the main menu. **Continue** opens your manual save. **Load Autosave** shows up to ten checkpoints, newest first, with the location and local time of each save. Use Up and Down to select, Left and Right to switch pages, A to load or B to go back. You can also tap an entry. Selecting a checkpoint returns directly to the field. A later in-game save commits the restored progress to your manual save.
+
+## Field rendering in build 19
+
+The camera now applies the connection offset as the map changes. The northern and eastern connections of Melting Mile are covered in both directions by a frame-difference test. Run `python3 tests/crossings.py /path/to/disposable/profile` from the iOS directory after building the Mac test executable. Use an ordinary manual save past the introduction with the same save and clock files as the other field tests.
+
+The two dining guests in the starting house sit above the chair cushions. Outdoor characters recover some of their original palette at night and retain a cool tint. The angled view anchors small light sources to the lantern fixtures in Munen, Frostwood and Shin-Tokyo. Silhouette smoothing runs on the terrain before characters and menus. It leaves straight lines and same-depth texture contrast alone.
+
+Tiny noninteractive finches, moths and skippers are drawn as ambient scenery in selected areas. They are independent of object events, walking collisions, saves, RNG and wild encounters. For a quick check, walk south of the main house in Munen and watch the roadside below the stairs.
 
 ## Voxel atmosphere in build 18
 

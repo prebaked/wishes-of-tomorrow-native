@@ -645,7 +645,7 @@
  #endif
 --- a/platform/north_scene.c
 +++ b/platform/north_scene.c
-@@ -502,3 +502,6 @@
+@@ -506,3 +506,6 @@
      if(raw) fwrite(pixels,sizeof(*pixels),W*H,raw);
  }
  #endif
@@ -1567,7 +1567,7 @@
  
 --- a/src/field_camera.c
 +++ b/src/field_camera.c
-@@ -768,7 +768,7 @@
+@@ -812,7 +812,7 @@
  u16 WishesVisibleLayout(int *x, int *y)
  {
      if (gMain.callback2 != CB2_Overworld || !gMapHeader.mapLayout
