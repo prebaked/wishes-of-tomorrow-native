@@ -1,0 +1,55 @@
+"""Run focused ARM64 tests on functions from the patched game, without player data."""
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+src = Path("game/src")
+
+
+def source(name):
+    return (src / (name + ".c")).read_text()
+
+
+def function(name, symbol):
+    match = re.search(r"^[\w *]+\b" + symbol + r"\([^;\n]*\)\n\{.*?^\}", source(name), re.M | re.S)
+    if not match:
+        raise ValueError(symbol)
+    return match.group()
+
+
+def check(label, code):
+    prefix = """
+#include <assert.h>
+#include <stdint.h>
+#include <string.h>
+#include <stdlib.h>
+typedef int16_t s16;
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+_Static_assert(sizeof(void *) == 8, "64-bit test");
+"""
+    with tempfile.TemporaryDirectory() as folder:
+        exe = Path(folder) / "test"
+        subprocess.run(["clang", "-std=c17", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Werror", "-O1",
+                        "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+                        "-x", "c", "-", "-o", exe], input=prefix + code, text=True, check=True)
+        subprocess.run([exe], check=True)
+    print(label, "passed", flush=True)
+
+
+for version in ("pokedex", "pokedex_plus_hgss"):
+    check(version, """
+static u16 tiles[1024];
+static void *GetBgTilemapBuffer(u32 bg) { assert(bg == 3); return tiles; }
+""" + function(version, "SetSearchRectHighlight") + """
+int main(void) {
+    assert((uintptr_t)tiles > UINT32_MAX);
+    for (int i = 0; i < 1024; ++i) tiles[i] = 0xfd23;
+    SetSearchRectHighlight(3, 29, 30, 3);
+    SetSearchRectHighlight(4, 31, 31, 2);
+    for (int i = 0; i < 1024; ++i)
+        assert(tiles[i] == (i / 32 >= 30 && i % 32 >= 29 ? 0x3d23 : 0xfd23));
+}
+""")

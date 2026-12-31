@@ -584,6 +584,78 @@
  #undef sAnimId
 
  static void ReloadPokemonSprites(struct PokemonSpriteVisualizer *data)
+--- a/src/pokedex.c
++++ b/src/pokedex.c
+@@ -5530,21 +5530,18 @@
+
+ void SetSearchRectHighlight(u8 flags, u8 x, u8 y, u8 width)
+ {
+-    u16 i;
+-    u16 temp; //should be a pointer, but does not match as one
+-    u32 ptr = (u32)GetBgTilemapBuffer(3); //same as above
+-
+-    for (i = 0; i < width; i++)
+-    {
+-        temp = *(u16 *)(ptr + (y + 0) * 64 + (x + i) * 2);
+-        temp &= 0x0fff;
+-        temp |= (flags << 12);
+-        *(u16 *)(ptr + (y + 0) * 64 + (x + i) * 2) = temp;
+-
+-        temp = *(u16 *)(ptr + (y + 1) * 64 + (x + i) * 2);
+-        temp &= 0x0fff;
+-        temp |= (flags << 12);
+-        *(u16 *)(ptr + (y + 1) * 64 + (x + i) * 2) = temp;
++    u16 *tiles = GetBgTilemapBuffer(3);
++    if (tiles == NULL || y >= 31 || x + width > 32)
++        return;
++
++    // Two rows of 32 halfwords per screen block. Preserve tile and flip bits.
++    for (u32 row = y; row < y + 2u; row++)
++    {
++        for (u32 column = x; column < x + width; column++)
++        {
++            u16 *tile = &tiles[row * 32 + column];
++            *tile = (*tile & 0x0FFF) | (flags << 12);
++        }
+     }
+ }
+
+--- a/src/pokedex_plus_hgss.c
++++ b/src/pokedex_plus_hgss.c
+@@ -8383,21 +8383,18 @@
+
+ static void SetSearchRectHighlight(u8 flags, u8 x, u8 y, u8 width)
+ {
+-    u16 i;
+-    u16 temp; //should be a pointer, but does not match as one
+-    u32 ptr = (u32)GetBgTilemapBuffer(3); //same as above
+-
+-    for (i = 0; i < width; i++)
+-    {
+-        temp = *(u16 *)(ptr + (y + 0) * 64 + (x + i) * 2);
+-        temp &= 0x0fff;
+-        temp |= (flags << 12);
+-        *(u16 *)(ptr + (y + 0) * 64 + (x + i) * 2) = temp;
+-
+-        temp = *(u16 *)(ptr + (y + 1) * 64 + (x + i) * 2);
+-        temp &= 0x0fff;
+-        temp |= (flags << 12);
+-        *(u16 *)(ptr + (y + 1) * 64 + (x + i) * 2) = temp;
++    u16 *tiles = GetBgTilemapBuffer(3);
++    if (tiles == NULL || y >= 31 || x + width > 32)
++        return;
++
++    // Two rows of 32 halfwords per screen block. Preserve tile and flip bits.
++    for (u32 row = y; row < y + 2u; row++)
++    {
++        for (u32 column = x; column < x + width; column++)
++        {
++            u16 *tile = &tiles[row * 32 + column];
++            *tile = (*tile & 0x0FFF) | (flags << 12);
++        }
+     }
+ }
+
 --- a/platform/gba_memmap.h
 +++ b/platform/gba_memmap.h
 @@ -29,18 +29,18 @@
