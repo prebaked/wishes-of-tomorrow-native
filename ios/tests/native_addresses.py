@@ -180,3 +180,9 @@ int main(void) {
     assert(gSpeakerName == data && !sSpeakerTier);
 }
 """)
+
+
+factory = source("battle_factory_screen")
+assert "sPokeballGray_Pal[37]" not in factory
+assert factory.count("sInterface_Pal[5]") == 3
+assert "pal[ARRAY_COUNT(sSwapText_Pal)]" in function("battle_factory_screen", "Swap_PrintMonSpeciesAtFade")

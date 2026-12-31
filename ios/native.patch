@@ -1904,17 +1904,17 @@
 --- a/src/battle_factory_screen.c
 +++ b/src/battle_factory_screen.c
 @@ -2413,12 +2413,10 @@
- 
+
  #define tSaidYes           data[1]
  #define tFollowUpTaskState data[5]
 -#define tFollowUpTaskPtrHi data[6]
 -#define tFollowUpTaskPtrLo data[7]
 +static TaskFunc sSwapNextTask[NUM_TASKS];
- 
+
  static void Swap_Task_HandleYesNo(u8 taskId)
  {
 -    u16 loPtr, hiPtr;
- 
+
      if (sFactorySwapScreen->monPicAnimating == TRUE)
          return;
 @@ -2437,18 +2435,14 @@
@@ -2014,9 +2014,18 @@
  {
      u8 slideTaskId;
 -    u16 hiPtr, loPtr;
- 
+
      switch (gTasks[taskId].tState)
      {
+@@ -2970,7 +2955,7 @@
+         gTasks[taskId].tState++;
+         break;
+     case 2:
+-        BeginNormalPaletteFade(1 << PALNUM_FADE_TEXT, 0, 0, 16, sPokeballGray_Pal[37]);
++        BeginNormalPaletteFade(1 << PALNUM_FADE_TEXT, 0, 0, 16, sInterface_Pal[5]);
+         gTasks[taskId].tState++;
+         break;
+     case 3:
 @@ -3026,9 +3011,7 @@
           && gTasks[taskId].tSlideFinishedCancel == TRUE)
          {
@@ -2035,7 +2044,24 @@
 -    u16 hiPtr, loPtr;
      if (sFactorySwapScreen->monPicAnimating == TRUE)
          return;
- 
+
+@@ -3091,14 +3073,14 @@
+         if (gTasks[taskId].tSlideFinishedPkmn == TRUE
+          && gTasks[taskId].tSlideFinishedCancel == TRUE)
+         {
+-            gPlttBufferFaded[BG_PLTT_ID(PALNUM_FADE_TEXT) + 2] = sPokeballGray_Pal[37];
++            gPlttBufferFaded[BG_PLTT_ID(PALNUM_FADE_TEXT) + 2] = sInterface_Pal[5];
+             Swap_PrintActionStrings();
+             PutWindowTilemap(SWAP_WIN_ACTION_FADE);
+             gTasks[taskId].tState++;
+         }
+         break;
+     case 3:
+-        BeginNormalPaletteFade(1 << PALNUM_FADE_TEXT, 0, 16, 0, sPokeballGray_Pal[37]);
++        BeginNormalPaletteFade(1 << PALNUM_FADE_TEXT, 0, 16, 0, sInterface_Pal[5]);
+         gTasks[taskId].tState++;
+         break;
+     case 4:
 @@ -3133,9 +3115,7 @@
          Swap_EraseSpeciesAtFadeWindow();
          sFactorySwapScreen->fadeSpeciesNameActive = TRUE;
@@ -2057,6 +2083,19 @@
          gTasks[taskId].tFollowUpTaskState = STATE_CHOOSE_MONS_HANDLE_INPUT;
          gTasks[taskId].func = Swap_Task_ScreenInfoTransitionIn;
          break;
+@@ -3830,9 +3809,9 @@
+ {
+     u16 species;
+     u8 x;
+-    u16 pal[5];
+-
+-    CpuCopy16(sSwapText_Pal, pal, 8);
++    u16 pal[ARRAY_COUNT(sSwapText_Pal)];
++
++    CpuCopy16(sSwapText_Pal, pal, sizeof(pal));
+     if (!sFactorySwapScreen->fromSummaryScreen)
+         pal[4] = gPlttBufferFaded[BG_PLTT_ID(PALNUM_FADE_TEXT) + 4];
+     else
 @@ -3960,8 +3939,7 @@
      CloseMonPic(sFactorySwapScreen->monPic, &sFactorySwapScreen->monPicAnimating, TRUE);
      Swap_ErasePopupMenu(SWAP_WIN_OPTIONS);
@@ -2068,7 +2107,7 @@
      gTasks[taskId].func = Swap_Task_ScreenInfoTransitionIn;
  }
 @@ -3974,8 +3952,7 @@
- 
+
  static void Swap_ActionCancel(u8 taskId)
  {
 -    gTasks[taskId].tFollowUpTaskPtrHi = (u32)(Swap_AskQuitSwapping) >> 16;
@@ -2078,7 +2117,7 @@
      gTasks[taskId].tFollowUpTaskState = 0;
      gTasks[taskId].func = Swap_Task_ScreenInfoTransitionOut;
 @@ -3983,8 +3960,7 @@
- 
+
  static void Swap_ActionPkmnForSwap(u8 taskId)
  {
 -    gTasks[taskId].tFollowUpTaskPtrHi = (u32)(Swap_Task_SwitchPartyScreen) >> 16;
