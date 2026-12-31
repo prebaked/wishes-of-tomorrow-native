@@ -27,6 +27,14 @@ int main(void)
     assert(dst[q+481]==field_rgb(0));
     assert(dst[q+10]==0xffff0000u && dst[q+11]==0xffff0000u);
     assert(field_rgb(0x7c00)==0xff0000ffu && field_rgb(0x03e0)==0xff00ff00u);
+    uint32_t weak=dst[q];
+    src[p-241]=0x7fff;
+    enlarge_field(src,dst);
+    assert(dst[q]>weak && dst[q]<field_rgb(0x7fff));
+    wishes_layers[79][119]=254;
+    enlarge_field(src,dst);
+    assert(dst[q]==field_rgb(0));
+    wishes_layers[79][119]=0;
     wishes_layers[80][120]=254;
     enlarge_field(src,dst);
     assert(dst[q]==field_rgb(0));

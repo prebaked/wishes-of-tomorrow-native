@@ -77,8 +77,249 @@ def counter_ids(layout):
     return {t for t in primary if t<split}|{split+t for t in secondary}
 
 
+gfx = Path("src/data/tilesets/graphics.h").read_text()
+header = Path("src/data/tilesets/headers.h").read_text()
+tile_dirs = {sym:Path(path).parent for sym,path in re.findall(
+    r'const u(?:32|8) (\w+)\[\] = INC(?:GFX|BIN)_U(?:32|8)\("([^"]+)"', gfx)}
+gfx_dirs = {name:tile_dirs[tiles] for name,tiles in re.findall(
+    r'const struct Tileset (\w+)\s*=\s*\{[^}]*?\.tiles = (\w+)',header) if tiles in tile_dirs}
+# Resolve the same two metatile layers used by atlas.make_atlas. Collision
+# cells tell us where the player can walk, not where a prop's edges lie.
+@lru_cache(None)
+def tile_art(primary,secondary,frlg):
+    from atlas import tile_pixels
+    split=640 if frlg else 512
+    sheets=[tile_pixels(gfx_dirs.get(name,banks[name])) for name in (primary,secondary)]
+    tiles=[(banks[name]/'metatiles.bin').read_bytes() for name in (primary,secondary)]
+    @lru_cache(None)
+    def decode(t):
+        second=t>=split
+        raw=tiles[second]
+        offset=(t-split*second)*16
+        if offset<0 or offset+16>len(raw):
+            return (),()
+        bg=struct.unpack_from('<4H',raw,offset)
+        fg=struct.unpack_from('<4H',raw,offset+8)
+        points=[]
+        for q,entry in enumerate(fg):
+            i=entry&1023
+            if not i or entry>>12>=13:
+                continue
+            sheet=sheets[i>=split]
+            start=(i-split*(i>=split))*32
+            if start+32>len(sheet):
+                continue
+            for y in range(8):
+                sy=7-y if entry&2048 else y
+                for x in range(8):
+                    sx=7-x if entry&1024 else x
+                    if sheet[start+4*sy+sx//2]>>(4*(sx%2))&15:
+                        points.append((8*(q%2)+x,8*(q//2)+y))
+        return bg,points
+    return decode
+
+
+def furnishings(m):
+    """Find contiguous pairs, including tabletops flanked by other props."""
+    for z in range(2,m.height-1):
+        for x in range(1,m.width-1):
+            for width in range(1,min(5,m.width-x)+1):
+                if any(not m.cells[j*m.width+x+width-1]&3072 for j in (z-1,z)):
+                    break
+                if width>=2:
+                    yield x,z,width
+
+
+def model_furniture(m,layout,blocked,by_id):
+    """Restore the material under freestanding props before raising them.
+
+    Tables have a broad upper surface over a narrower apron and feet.
+    Kegs and stools have a rounded, transparent silhouette. Use both
+    layers of the art, since a plate can obscure the tabletop and a
+    foreground shape can end in a different collision cell.
+    """
+    keys=(layout['primary_tileset'],layout['secondary_tileset'])
+    if any(k not in banks for k in keys):
+        return
+    decode=tile_art(*keys,m.frlg)
+    masks={t:set(decode(t)[1]) for t in by_id}
+    plain={decode(t)[0]:t for t in by_id if not masks[t] and t}
+    def free(x,z):
+        return (0<=x<m.width and 0<=z<m.height and (x,z) not in m.replace
+                and (x,z) not in m.warps and m.tile(x,z) not in m.grass
+                and m.tile(x,z) not in m.counters)
+    def ground(x,z):
+        return plain.get(decode(m.tile(x,z))[0])
+    def backdrop(i,z,floor):
+        # A base tile can contain baked-in artwork. Continue the
+        # nearest exposed wall on the same row behind such overprints.
+        tile=next((m.tile(j,z) for d in range(1,4) for j in (i-d,i+d)
+                   if 0<=j<m.width and blocked(j,z) and not masks[m.tile(j,z)]
+                   and m.tile(j,z) not in (0,floor)),ground(i,z) or floor)
+        m.replace[i,z]=tile
+        if tile!=floor and blocked(i,z):
+            m.raise_tile(i,z,8,lit(m.ink(tile,8,13),81))
+
+    def emit(x,z,rows,cap,base,depth,rounded=False):
+        # One shared horizontal plane per tabletop. Trace its leading
+        # edge to give a circular rim volume even from an oblique angle.
+        h=round((len(rows)-cap)*1.35)
+        leading={}
+        for j,row in enumerate(rows[:cap]):
+            for u in row:
+                leading[u]=j
+        for j,row in enumerate(rows):
+            for u in sorted(row):
+                c=m.pixel(x+u,z+j)
+                if j<cap:
+                    front=base-cap+j+1
+                    lo=h-2 if j==leading[u] else h-1
+                    m.box(x+u,lo,front-1,x+u+1,h,front,c,lit(c,80),lit(c,70))
+                else:
+                    front=base
+                    if rounded:
+                        front-=max(0,cap-1-leading.get(u,cap-1))//2
+                    low=round((len(rows)-1-j)*1.35)
+                    high=round((len(rows)-j)*1.35)
+                    m.box(x+u,low,front-depth,x+u+1,high,front,c,c,lit(c,78))
+
+    for x,z,width in furnishings(m):
+        cols=range(x,x+width)
+        footprint=[(i,j) for i in cols for j in (z-1,z)]
+        if not all(free(*p) for p in footprint):
+            continue
+        w=width*16
+        a,b=x*16,(z-1)*16
+        def mark(u,j):
+            return (u%16,j%16) in masks[m.tile(x+u//16,z-1+j//16)]
+        bottom=ground(x,z)
+        silhouette=[{u for u in range(w) if mark(u,j)} for j in range(32)]
+        # Stacked casks have a narrow rounded crown above a pair of
+        # adjoining circles. Part of the lower row can be painted in
+        # the base layer. Close those gaps using the original colors.
+        if (width==2 and bottom is None and ground(x+1,z) and
+                all(not r or min(r)>=8 and max(r)<24 for r in silhouette[:13])
+                and all(11<=len(r)<=16 for r in silhouette[9:13])
+                and all(min(r,default=10)<=4 and max(r,default=0)>=28 for r in silhouette[19:23])
+                and 2<=sum(u>=16 for u in silhouette[-1])<=6):
+            floor=ground(x+1,z)
+            for i in cols:
+                m.replace[i,z]=floor
+                backdrop(i,z-1,floor)
+            # The neighboring counter lip shares this cell. Retain it
+            # as a separate horizontal surface at the counter height.
+            for j in range(28,32):
+                for u in sorted(silhouette[j]):
+                    if u>=16:
+                        continue
+                    c=m.pixel(a+u,b+j)
+                    m.box(a+u,8,b+j+4,a+u+1,10,b+j+5,c)
+                    silhouette[j].remove(u)
+            for j in range(16,24):
+                r=silhouette[j]
+                if r:
+                    r.update(range(min(r),max(r)+1))
+            for j in range(24,28):
+                silhouette[j].update(range(4+j-24,16))
+            # An upright front preserves the circular ends. A short
+            # extrusion into the room gives each hoop a visible side.
+            emit(a,b,silhouette,5,b+29,2)
+            m.profiles['stack']+=1
+            continue
+        # A broad cap over a narrow central support identifies a pedestal.
+        if (bottom and width==2 and all(ground(i,z)==bottom for i in cols)
+                and all(len(r)>=28 for r in silhouette[8:18])
+                and all(r and min(r)>=10 and max(r)<22 for r in silhouette[-3:])
+                and len(silhouette[0])<12):
+            for i in cols:
+                m.replace[i,z]=bottom
+                # Continue the adjacent wall behind tall furniture.
+                backdrop(i,z-1,bottom)
+            emit(a,b,silhouette,24,b+31,2)
+            m.profiles['pedestal']+=1
+            continue
+
+        # Exposed flooring under a pair of feet. Include the tablecloth
+        # and place settings even when painted on the lower layer.
+        if (any(blocked(i,z+1) for i in cols)
+                or x+width>=m.width or blocked(x-1,z) or blocked(x+width,z)):
+            continue
+        middle=range(w//3,w-w//3)
+        if not bottom:
+            # Some rugs are a uniform color baked into the table tile.
+            material=m.pixel(a+w//2,b+31)
+            if any(m.pixel(a+u,b+j)!=material for u in middle for j in (30,31)):
+                continue
+            if any(m.pixel(a+u,b+j)!=material for u in (0,w-1) for j in (2,12,24)):
+                continue
+            def above(u,j):
+                return m.pixel(a+u,b+j)!=material
+        else:
+            if not all(ground(i,z)==bottom for i in cols):
+                continue
+            def above(u,j):
+                return m.pixel(a+u,b+j)!=m.ink(bottom,u,j)
+        rows=[{u for u in range(w) if above(u,j)} for j in range(32)]
+        legs=rows[-1]
+        if not legs and rows[-2]:
+            legs=rows[-2]
+        if bottom:
+            for j in range(23):
+                row=rows[j]
+                if row:
+                    row.update(range(min(row),max(row)+1))
+            for j in (28,29,30,31):
+                rows[j]=silhouette[j]
+        if not (legs and 2<=len(legs)<=w//3 and min(legs)<w//4 and max(legs)>=3*w//4
+                and not legs.intersection(middle)
+                and all(len(row)>=w*0.7 for row in rows[3:22])):
+            continue
+        if any(abs(min(row)+max(row)-w+1)>4 for row in rows[3:22]):
+            continue
+        for p in footprint:
+            m.replace[p]=bottom or 0
+        if not bottom:
+            m.box(a,-2,b,a+w,0,b+32,material)
+        cap=23 if width==2 else 24
+        emit(a,b,rows,cap,b+32,3)
+        for u in (min(legs),max(legs)-2):
+            c=m.pixel(a+u+1,b+30)
+            m.box(a+u,0,b+34-cap,a+u+3,round((32-cap)*1.35)-1,b+37-cap,lit(c,80))
+        m.profiles['table']+=1
+
+    for t,positions in by_id.items():
+        points=masks[t]
+        if not 112<=len(points)<236 or not plain.get(decode(t)[0]):
+            continue
+        rows=[{u for u,v in points if v==j} for j in range(16)]
+        # Both shoulders taper inwards. Ignore floor trim and wall art.
+        if not (len(rows[0])<=10 and len(rows[-1])<=8
+                and len(rows[14])+2<=len(rows[6]) and len(rows[2])<len(rows[6])
+                and all(11<=len(r)<=16 and abs(min(r)+max(r)-15)<=2 for r in rows[4:10])
+                and (len(points)>210 or len(rows[12])>=7 and len(rows[14])>=4)
+                and rows[2] and min(rows[2])>=1 and max(rows[2])<=14):
+            continue
+        for x,z in positions:
+            if not free(x,z) or not x or z<2 or x+1==m.width or z+1==m.height:
+                continue
+            floor=ground(x,z)
+            # Require a well-defined crown and foot on a solid cell.
+            # Walkable seats meet their supporting floor on one side.
+            if blocked(x,z) and (len(rows[0])!=len(rows[-1]) or len(rows[14])>9):
+                continue
+            if not blocked(x,z) and not any(m.tile(x+dx,z+dz)==floor and not blocked(x+dx,z+dz)
+                       for dx,dz in ((0,1),(0,-1),(-1,0),(1,0))):
+                continue
+            m.replace[x,z]=floor
+            cap=12 if len(points)>200 else 10
+            emit(x*16,z*16,rows,cap,z*16+14,2,True)
+            m.ground[z*m.width+x]=round((16-cap)*1.35)
+            m.profiles['round']+=1
+
+
 class World(MapModel):
     def __init__(self, dest, n, layout):
+        self.layout=layout
         self.width, self.height = layout['width'], layout['height']
         self.border = Path(layout['border_filepath'])
         self.border_width = layout.get('border_width',2) or 2
@@ -279,6 +520,8 @@ class World(MapModel):
                         if same>=180 and self.tile(x,z)-above==8:
                             claimed[x,z-1]=floor
 
+        if self.primary in ('Building','BuildingFrlg') and not self.outside:
+            model_furniture(self,self.layout,blocked,by_id)
         if self.counters:
             service_surfaces()
 

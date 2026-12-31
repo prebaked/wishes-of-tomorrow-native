@@ -963,7 +963,7 @@
      if (overlay_enabled() && create_overlay(cfg->scale) != 0)
          return -1;
      return fastforward_enabled() ? create_indicator() : 0;
-@@ -200,31 +208,213 @@
+@@ -200,31 +208,220 @@
      return 0;
  }
  
@@ -1066,18 +1066,23 @@
 +    return abs(r)+2*abs(g)+abs(bl);
 +}
 +
-+static inline unsigned field_corner(unsigned center,unsigned a,unsigned b,
-+                                    unsigned across_a,unsigned across_b)
++static inline unsigned field_corner(const uint16_t *p,int dx,int dy)
 +{
-+    if (a==center || b==center || a==across_a || b==across_b) return center;
-+    int delta=color_distance(a,b);
-+    if (delta>14 || delta*2>=color_distance(a,center) ||
-+        delta*2>=color_distance(b,center) || delta>=color_distance(across_a,a) ||
-+        delta>=color_distance(across_b,b)) return center;
-+    unsigned ab=(a & b)+(((a^b)&0x7bdeu)>>1);
-+    unsigned rb=((ab&0x7c1fu)*5u+(center&0x7c1fu)*3u+0x1004u)>>3;
-+    unsigned g=((ab&0x03e0u)*5u+(center&0x03e0u)*3u+0x80u)>>3;
-+    return (rb&0x7c1fu)|(g&0x03e0u);
++    unsigned c=*p,a=p[dx],b=p[dy];
++    if (a==c || b==c || a==p[-dx] || b==p[-dy]) return c;
++    int ab=color_distance(a,b);
++    int contrast=color_distance(a,c)+color_distance(b,c);
++    if (ab>22 || ab*4>=contrast ||
++        ab>=color_distance(a,p[-dx])+color_distance(b,p[-dy])) return c;
++    /* Give greater coverage to a continuing diagonal, less to an
++     * isolated corner. The diagonals also disambiguate checkerboards. */
++    int support=color_distance(p[dx+dy],a);
++    unsigned weight=support<=ab+8 ? 12u : 7u;
++    if (ab>10) weight-=2u;
++    unsigned mid=(a & b)+(((a^b)&0x7bdeu)>>1);
++    unsigned rb=(mid&0x7c1fu)*weight+(c&0x7c1fu)*(16u-weight)+0x2008u;
++    unsigned g=(mid&0x03e0u)*weight+(c&0x03e0u)*(16u-weight)+0x100u;
++    return ((rb>>4)&0x7c1fu)|((g>>4)&0x03e0u);
 +}
 +
 +static inline uint32_t field_rgb(unsigned c)
@@ -1097,14 +1102,16 @@
 +            if (x==0 || x==239 || y==0 || y==159 || wishes_layers[y][x]==254 ||
 +                wishes_layers[y-1][x]==254 || wishes_layers[y+1][x]==254 ||
 +                wishes_layers[y][x-1]==254 || wishes_layers[y][x+1]==254 ||
++                wishes_layers[y-1][x-1]==254 || wishes_layers[y-1][x+1]==254 ||
++                wishes_layers[y+1][x-1]==254 || wishes_layers[y+1][x+1]==254 ||
 +                p[-1]==p[1] || p[-240]==p[240]) {
 +                to[0]=to[1]=to[480]=to[481]=field_rgb(c);
 +                continue;
 +            }
-+            to[0]=field_rgb(field_corner(c,p[-1],p[-240],p[1],p[240]));
-+            to[1]=field_rgb(field_corner(c,p[1],p[-240],p[-1],p[240]));
-+            to[480]=field_rgb(field_corner(c,p[-1],p[240],p[1],p[-240]));
-+            to[481]=field_rgb(field_corner(c,p[1],p[240],p[-1],p[-240]));
++            to[0]=field_rgb(field_corner(p,-1,-240));
++            to[1]=field_rgb(field_corner(p,1,-240));
++            to[480]=field_rgb(field_corner(p,-1,240));
++            to[481]=field_rgb(field_corner(p,1,240));
 +        }
 +    }
 +}
@@ -1181,7 +1188,7 @@
  #endif
      return 0;
  }
-@@ -249,13 +439,32 @@
+@@ -249,13 +446,32 @@
      return (SDL_GetWindowFlags(state.window) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
  }
  
@@ -1214,7 +1221,7 @@
          if (on_event != NULL)
              on_event(&event, ctx);
          if (event.type == SDL_QUIT || (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_CLOSE))
-@@ -270,6 +479,8 @@
+@@ -270,6 +486,8 @@
          SDL_DestroyTexture(state.indicator);
      if (state.overlay != NULL)
          SDL_DestroyTexture(state.overlay);

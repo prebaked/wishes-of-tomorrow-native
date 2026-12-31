@@ -233,6 +233,25 @@ int main(void)
     smooth_silhouettes(pixels,0);
     assert(pixels[20*W+20]>0 && pixels[20*W+20]<0x7fff);
     assert(pixels[20*W+21]==0x7fff && pixels[19*W+21]==0);
+    /* A short stair step between two opposing turns gets partial
+     * coverage. The same run under a text box must remain untouched. */
+    for (int protect=0;protect<2;protect++) {
+        reset(420);
+        for (int x=0;x<W;x++) {
+            int top=x<60 ? 51 : x<64 ? 50 : 49;
+            for (int y=top;y<H;y++) {
+                pixels[y*W+x]=0x7fff;
+                solid_depth[y*W+x]=390;
+            }
+        }
+        wishes_layers[50][61]=protect ? 254 : 0;
+        smooth_silhouettes(pixels,0);
+        assert(pixels[50*W+61]>0);
+        assert((pixels[50*W+61]==0x7fff)==protect);
+        assert((pixels[49*W+62]==0)==protect);
+        assert(pixels[49*W+62]<0x7fff);
+        wishes_layers[50][61]=0;
+    }
     reset(400);
     has_water=1;
     water[2*W]=1;
