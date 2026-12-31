@@ -103,3 +103,24 @@ int main(void) {
     assert(!sFollowup[b]);
 }
 """)
+
+
+check("Text sprite slot reuse", """
+#define MAX_SPRITES 64
+#define assertf(c, ...) assert(c)
+struct Sprite { s16 data[8]; };
+static struct Sprite gSprites[MAX_SPRITES+1], sDummySprite;
+static const u32 *sTextSources[MAX_SPRITES+1];
+""" + "".join(function("sprite", fn) for fn in
+              ("ResetSprite", "StorePointerInSpriteData", "GetSrcPtrFromSprite")) + """
+int main(void) {
+    u32 words[2] = {17, 22};
+    struct Sprite *s = &gSprites[63];
+    s->data[6] = 123;
+    StorePointerInSpriteData(s, words);
+    StorePointerInSpriteData(gSprites, words+1);
+    assert(GetSrcPtrFromSprite(s) == words && s->data[6] == 123);
+    ResetSprite(s);
+    assert(!sTextSources[63] && *GetSrcPtrFromSprite(gSprites) == 22);
+}
+""")

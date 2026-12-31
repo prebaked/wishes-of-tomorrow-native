@@ -656,6 +656,47 @@
      }
  }
 
+--- a/src/sprite.c
++++ b/src/sprite.c
+@@ -256,6 +256,9 @@
+ COMMON_DATA u8 gReservedSpritePaletteCount = 0;
+
+ EWRAM_DATA struct Sprite gSprites[MAX_SPRITES + 1] = {0};
++// Text sources can live outside the executable. Keep full addresses
++// beside the sprite pool without touching affine anchors in data[6..7].
++static const u32 *sTextSources[MAX_SPRITES + 1];
+ EWRAM_DATA static u8 sSpriteOrder[MAX_SPRITES] = {0};
+ EWRAM_DATA static bool8 sShouldProcessSpriteCopyRequests = 0;
+ EWRAM_DATA static u8 sSpriteCopyRequestCount = 0;
+@@ -637,6 +640,7 @@
+
+ void ResetSprite(struct Sprite *sprite)
+ {
++    sTextSources[sprite - gSprites] = NULL;
+     *sprite = sDummySprite;
+ }
+
+@@ -2108,18 +2112,12 @@
+
+ static void StorePointerInSpriteData(struct Sprite *sprite, const u32 *ptr)
+ {
+-    u16 low = ((u32)ptr) & 0xFFFF;
+-    u16 hi = ((u32)ptr) >> 16;
+-
+-    sprite->data[3] = (s16)low;
+-    sprite->data[4] = (s16)hi;
++    sTextSources[sprite - gSprites] = ptr;
+ }
+
+ u32 *GetSrcPtrFromSprite(struct Sprite *sprite)
+ {
+-    u16 low = (u16)sprite->data[3];
+-    u16 hi = (u16)sprite->data[4];
+-    u32 *ptr = (u32 *)(low | (hi << 16));
++    u32 *ptr = (u32 *)sTextSources[sprite - gSprites];
+     assertf(ptr != NULL, "Sprite pointer must not be NULL");
+     return ptr;
+ }
 --- a/platform/gba_memmap.h
 +++ b/platform/gba_memmap.h
 @@ -29,18 +29,18 @@
