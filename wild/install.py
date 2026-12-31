@@ -125,3 +125,155 @@ insert('src/field_camera.c','int WishesNeighbors(int *out, int capacity)', '''in
 }
 
 ''')
+
+# Supply the renderer with the already blended clock, including script overrides.
+insert('src/field_camera.c', 'int WishesTileChanged(int x, int z)', '''#include "../platform/atmosphere.h"
+#include "constants/weather.h"
+#include "field_weather.h"
+
+void WishesAtmosphere(struct field_atmosphere *out)
+{
+    unsigned layout = gMapHeader.mapLayoutId;
+    unsigned weather = GetCurrentWeather();
+    unsigned light = gTimeBlend.altWeight;
+    out->night = light < 256 ? 256 - light : 0;
+    out->village = layout == LAYOUT_MUNEN_VILLAGE || layout == LAYOUT_MUNEN_VILLAGE_ACT2;
+    out->air = AIR_STILL;
+    if (gMapHeader.mapType == MAP_TYPE_INDOOR || gMapHeader.mapType == MAP_TYPE_SECRET_BASE
+        || gMapHeader.mapType == MAP_TYPE_UNDERGROUND || gMapHeader.mapType == MAP_TYPE_UNDERWATER)
+        return;
+
+    switch (layout)
+    {
+    case LAYOUT_MUNEN_VILLAGE:
+    case LAYOUT_MUNEN_VILLAGE_ACT2:
+    case LAYOUT_MUNEN_VILLAGE_2:
+    case LAYOUT_MELTING_MILE:
+    case LAYOUT_MUNEN_LAKE:
+    case LAYOUT_FROSTWOOD_TOWN:
+    case LAYOUT_STAR_SUMMIT:
+    case LAYOUT_STAR_SUMMIT_2:
+    case LAYOUT_WALNUT_WOODS:
+    case LAYOUT_MEGA_DIMENSION_WALNUT_WOODS:
+    case LAYOUT_MEGA_DIMENSION_STAR_SUMMIT:
+        out->air = AIR_SNOW;
+        break;
+    case LAYOUT_ASHLANDS:
+    case LAYOUT_ASHLANDS_2:
+    case LAYOUT_MEGA_DIMENSION_ASHLANDS:
+        out->air = AIR_EMBERS;
+        break;
+    case LAYOUT_ASHLANDS_DESERT:
+        out->air = AIR_DUST;
+        break;
+    case LAYOUT_HOT_SPRING:
+        out->air = AIR_MIST;
+        break;
+    case LAYOUT_NATIONAL_PARK_ACT2:
+    case LAYOUT_NATIONAL_PARK_ACT2_POSTGAME:
+    case LAYOUT_MEGA_DIMENSION_NATIONAL_PARK:
+    case LAYOUT_CELEBI_ISLAND:
+    case LAYOUT_ROUTE_2:
+    case LAYOUT_ROUTE_2_2:
+    case LAYOUT_MEGA_DIMENSION_ROUTE2:
+        out->air = AIR_LEAVES;
+        break;
+    case LAYOUT_SENNEN_VILLAGE:
+    case LAYOUT_SENNEN_VILLAGE_2:
+    case LAYOUT_TRADEWIND_TOWN:
+        out->air = AIR_CLEAR;
+        break;
+    default:
+        if (gMapHeader.mapType == MAP_TYPE_NONE)
+            return;
+        out->air = AIR_CLEAR;
+    }
+
+    switch (weather)
+    {
+    case WEATHER_DOWNPOUR:
+    case WEATHER_RAIN_THUNDERSTORM:
+    case WEATHER_RAIN: out->air = AIR_RAIN; break;
+    case WEATHER_SNOW: out->air = AIR_SNOW; break;
+    case WEATHER_VOLCANIC_ASH:
+        if (out->air != AIR_LEAVES)
+            out->air = AIR_EMBERS;
+        break;
+    case WEATHER_SANDSTORM:
+        if (out->air != AIR_EMBERS)
+            out->air = AIR_DUST;
+        break;
+    case WEATHER_FOG_HORIZONTAL:
+    case WEATHER_FOG_DIAGONAL: out->air = AIR_MIST; break;
+    }
+}
+
+''')
+
+# Connection loads run before the next VBlank latches the new scroll.
+# Carry the previous frame's origin across the same translation as the actors.
+insert('src/field_camera.c','void WishesCameraCenter(int *, int *);', '''void WishesRebaseCamera(int dx, int dy)
+{
+    presentedCameraX -= dx * 16;
+    presentedCameraY -= dy * 16;
+}
+
+''')
+insert('src/fieldmap.c','        gCamera.y = old_y - gSaveBlock1Ptr->pos.y;\n','''#if PLATFORM_NATIVE
+        extern void WishesRebaseCamera(int, int);
+        WishesRebaseCamera(gCamera.x, gCamera.y);
+#endif
+''', True)
+
+# Sprite classification for both voxel projections. Keep the original field untouched.
+insert('src/field_camera.c', '        flags[i] = sprite < MAX_SPRITES ? sprites[sprite] : 0;\n', '''        if (sprite < MAX_SPRITES && gSprites[sprite].inUse && gSprites[sprite].callback == UpdateLightSprite)
+            flags[i] = WISHES_LIGHT;
+''', True)
+insert('src/field_camera.c', '            sprites[object->spriteId] = WISHES_ACTOR | (object->noShadow ? 0 : WISHES_CAST_SHADOW);\n', '''        // The dining chairs in the starting house are seven world pixels high.
+        if (gMapHeader.mapLayoutId == LAYOUT_LITTLEROOT_TOWN_BRENDANS_HOUSE_1F
+            && object->spriteId < MAX_SPRITES && sprites[object->spriteId] && object->active
+            && !object->isPlayer && !object->invisible
+            && object->currentCoords.y == MAP_OFFSET+6
+            && (object->currentCoords.x == MAP_OFFSET || object->currentCoords.x == MAP_OFFSET+3))
+            sprites[object->spriteId] |= WISHES_SEATED;
+''', True)
+
+# Character colors have already been tinted by the field engine. Match a
+# presented pixel against its own palette before restoring any of the source.
+insert('src/field_camera.c', '/* The authored Taillow stands', '''u16 WishesCharacterColor(unsigned owner, u16 color)
+{
+    extern u8 gWishesPresentedSprite[128];
+    if (owner >= 128 || gPaletteFade.active || gTimeBlend.altWeight >= 256
+        || !MapHasNaturalLight(gMapHeader.mapType))
+        return color;
+    unsigned id = gWishesPresentedSprite[owner];
+    if (id >= MAX_SPRITES || !gSprites[id].inUse)
+        return color;
+    unsigned offset = OBJ_PLTT_ID(gSprites[id].oam.paletteNum);
+    for (unsigned i = offset + 1; i < offset + 16; ++i)
+    {
+        if (gPlttBufferFaded[i] != color)
+            continue;
+        unsigned original = gPlttBufferUnfaded[i];
+        unsigned mix = (256 - gTimeBlend.altWeight) * 3 / 4;
+        unsigned result = 0;
+        for (unsigned shift = 0; shift <= 10; shift += 5)
+        {
+            unsigned lit = (original >> shift) & 31;
+            unsigned dim = (color >> shift) & 31;
+            unsigned ch = dim + ((lit > dim ? lit - dim : 0) * mix + 128) / 256;
+            result |= ch << shift;
+        }
+        return result;
+    }
+    return color;
+}
+
+''')
+
+# Ambient scenery shares only the read-only follower graphics.
+insert('src/field_camera.c', '#include "../platform/atmosphere.h"', '#include "../platform/ambient_art.h"\n')
+
+# Preserve connection identity when different areas share a mesh.
+insert('src/field_camera.c', 'int WishesTileChanged(int x, int z)', '#include "../platform/ambient_map.h"\n\n')
+insert('src/field_camera.c', '        out[count*3]=other->mapLayoutId;', '        AmbientLink(count,link,other);\n')

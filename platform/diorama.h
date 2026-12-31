@@ -22,5 +22,15 @@ static inline void diorama_unproject(int x,int y,float d,float *dx,float *h,floa
     *h=DIORAMA_SIN*forward-DIORAMA_COS*down;
     *dz=DIORAMA_SIN*(DIORAMA_COS*forward+DIORAMA_SIN*down);
 }
+/* Keep the native sprite silhouette. Its depth, however, is the ray
+ * intersection with the upright plane passing through its feet. At a
+ * fixed world Z the ray parameter decreases towards the head. */
+static inline float diorama_upright_depth(float dz,int y)
+{
+    float v=((float)y+0.5f-80.0f)/DIORAMA_FOCAL;
+    return (DIORAMA_FOCAL*DIORAMA_COS*DIORAMA_SIN-dz)/
+           (DIORAMA_SIN*(DIORAMA_COS-DIORAMA_SIN*v));
+}
+
 void wishes_diorama_actors(uint16_t *,float *,int,int,const int [128]);
 #endif

@@ -21,19 +21,44 @@ struct solid_world {
     int light_x, light_z, light_w, light_h;
     int16_t *light;
     const uint16_t *floor;
+    uint8_t *surface;
     unsigned w,h;
     struct box boxes[];
 };
 
 void wishes_free_solids(struct solid_world *world)
 {
-    if (world) free(world->light);
+    if (world) { free(world->light); free(world->surface); }
     free(world);
 }
 
 void wishes_bind_floor(struct solid_world *world,const uint16_t *floor,unsigned w,unsigned h)
 {
     if (world) { world->floor=floor; world->w=w; world->h=h; }
+}
+
+/* Build lazily for maps with ambient visitors. Heights come from the
+ * actual box footprints, including thin signs, lamps and sloping roofs. */
+const uint8_t *wishes_surface(struct solid_world *world)
+{
+    if (!world || !world->w || !world->h) return NULL;
+    if (world->surface) return world->surface;
+    uint8_t *surface=calloc((size_t)world->w*world->h,1);
+    if (!surface) return NULL;
+    for (unsigned i=0;i<world->count;++i) {
+        const struct box *b=world->boxes+i;
+        if (b->y1<=0) continue;
+        uint8_t top=b->y1>255 ? 255 : (uint8_t)b->y1;
+        int right=b->x1>(int)world->w ? (int)world->w : b->x1;
+        int front=b->z1>(int)world->h ? (int)world->h : b->z1;
+        for (int z=b->z0<0 ? 0 : b->z0;z<front;++z) {
+            uint8_t *row=surface+(unsigned)z*world->w;
+            for (int x=b->x0<0 ? 0 : b->x0;x<right;++x)
+                if (row[x]<top) row[x]=top;
+        }
+    }
+    world->surface=surface;
+    return surface;
 }
 
 static uint16_t sample_top(const struct solid_world *world, int x, int z)
@@ -210,8 +235,22 @@ static inline int pixel_edge(float coord)
  * distance is linear in world Z and elevation. Intersect the ray with
  * the Z and height slabs once per row, then clip X for each covered
  * pixel. The closest ray entry identifies the actual colored box face. */
-void wishes_diorama_solids(const struct solid_world *world,int cx,int cz,
-                           uint16_t *pixels,float *depth)
+/* The WVO1 cache predates semantic material tags. Match only the raised
+ * needle and snow clusters authored by MapModel.tree, including its tip.
+ * Walls, ground, trunk and the collision map stay fixed. */
+static float crown_flex(const struct box *b)
+{
+    if (b->y0<18 || b->y1>56) return 0;
+    int width=b->x1-b->x0, length=b->z1-b->z0;
+    if (width==3 && length==3 && b->top==0x7bbd && b->front==0x7799) return 1;
+    if (width!=2 || length!=2 || b->y1-b->y0>4) return 0;
+    if (b->top!=0x7bbd && b->top!=0x7799 && b->top!=0x6f35 && b->top!=0x72cf)
+        return 0;
+    return (float)(b->y0-18)/34.0f;
+}
+
+void wishes_diorama_solids(const struct solid_world *world,float cx,float cz,
+                           uint16_t *pixels,float *depth,float wind)
 {
     if (!world) return;
     const float eye_h=DIORAMA_FOCAL*DIORAMA_SIN;
@@ -228,6 +267,11 @@ void wishes_diorama_solids(const struct solid_world *world,int cx,int cz,
         float l=(float)(b->x0-cx), r=(float)(b->x1-cx);
         float back=(float)(b->z0-cz), front=(float)(b->z1-cz);
         if (r< -310.0f || l>310.0f || back>135.0f || front< -310.0f) continue;
+        if (wind!=0.0f) {
+            float sway=wind*crown_flex(b);
+            l+=sway;
+            r+=sway;
+        }
         float lo=(float)b->y0, hi=(float)b->y1;
         float maxd=DIORAMA_FOCAL-DIORAMA_COS/DIORAMA_SIN*back-DIORAMA_SIN*lo;
         float mind=DIORAMA_FOCAL-DIORAMA_COS/DIORAMA_SIN*front-DIORAMA_SIN*hi;
@@ -264,11 +308,11 @@ void wishes_diorama_solids(const struct solid_world *world,int cx,int cz,
                 if (color==0xffffu) {
                     float dx,h,dz;
                     diorama_unproject(x,y,d,&dx,&h,&dz);
-                    color=sample_top(world,cx+(int)floorf(dx),cz+(int)floorf(dz));
+                    color=sample_top(world,(int)floorf(cx+dx),(int)floorf(cz+dz));
                 } else if (color&0x8000u) {
                     float dx,h,dz;
                     diorama_unproject(x,y,d,&dx,&h,&dz);
-                    int sx=(int)floorf(dx+120.0f), sy=(int)floorf((float)(322-cz+80)-h);
+                    int sx=(int)floorf(dx+120.0f), sy=(int)floorf(402.0f-cz-h);
                     if ((unsigned)sx<W && (unsigned)sy<H) color=wishes_background[sy][sx];
                 }
                 pixels[p]=(uint16_t)(color&0x7fffu);

@@ -18,7 +18,8 @@ int wishes_live_wild;
 uint32_t wishes_wild_seed(void) { return arc4random(); }
 static int play(int argc,char**argv){
  char dir[1024]; snprintf(dir,sizeof(dir),"%s/Documents",getenv("HOME"));
- if (argc==2 && !strcmp(argv[1],"battlecheck")) {
+ int displayTest=argc==2 && !strcmp(argv[1],"refreshcheck");
+ if (displayTest || (argc==2 && !strcmp(argv[1],"battlecheck"))) {
    // Explicit development replay. Never fall back to the player's directory.
    int n=snprintf(dir,sizeof(dir),"%s/tmp/WishesQA9",getenv("HOME"));
    if (n<0 || (size_t)n>=sizeof(dir) || chdir(dir)!=0 ||
@@ -33,7 +34,10 @@ static int play(int argc,char**argv){
    wishes_trace("battlecheck isolated start live_wild=%d",wishes_live_wild);
    char*test[]={argv[0],"--data-dir",dir,"--replay","check.replay","--out",dir,
                 "--unthrottled","--headless","--silent",NULL};
-   int result=SDL_main(10,test);
+   /* On-device presentation test uses the disposable replay at normal
+    * speed, with a visible drawable and the regular audio clock. */
+   if (displayTest) test[7]=NULL;
+   int result=SDL_main(displayTest ? 7 : 10,test);
    wishes_trace("battlecheck exit=%d",result);
    exit(result);
  }

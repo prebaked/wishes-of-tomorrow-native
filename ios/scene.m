@@ -126,3 +126,89 @@ void wishes_rotation_check(SDL_Renderer *renderer, int width, int height, SDL_Re
     ++step;
     next=SDL_GetTicks64()+1300;
 }
+
+#import <Metal/Metal.h>
+#import <QuartzCore/CADisplayLink.h>
+#include <stdatomic.h>
+
+/* Display-link ranges are requests. Count callbacks on the actual Metal
+ * drawables separately from both submissions and simulation frames. */
+static _Atomic(unsigned) shown;
+void wishes_watch_drawable(id<MTLDrawable> drawable)
+{
+    [drawable addPresentedHandler:^(id<MTLDrawable> completed) {
+        if (completed.presentedTime > 0)
+            atomic_fetch_add_explicit(&shown,1,memory_order_relaxed);
+    }];
+}
+
+@interface WishesRefresh : NSObject
+@end
+@implementation WishesRefresh
++ (void)pulse:(CADisplayLink *)link { (void)link; }
+@end
+
+static CADisplayLink *refresh;
+static int requested;
+static unsigned ceiling;
+static double recheck, retry;
+static int allowed;
+static void refreshRequest(int target)
+{
+    if (requested==target) return;
+    requested=target;
+    if (target>60) {
+        if (!refresh) {
+            refresh=[[gameWindow.windowScene.screen displayLinkWithTarget:WishesRefresh.class
+                                                              selector:@selector(pulse:)] retain];
+            [refresh addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+        }
+        refresh.preferredFrameRateRange=CAFrameRateRangeMake(60,(float)target,(float)target);
+        refresh.paused=NO;
+    } else refresh.paused=YES;
+}
+
+int wishes_refresh_available(void)
+{
+    double now=CACurrentMediaTime();
+    if (now>=recheck) {
+        recheck=now+0.5;
+        ceiling=(unsigned)MIN(120,gameWindow.windowScene.screen.maximumFramesPerSecond);
+        NSProcessInfo *info=NSProcessInfo.processInfo;
+        allowed=ceiling>60 && !info.lowPowerModeEnabled &&
+                info.thermalState<NSProcessInfoThermalStateSerious;
+    }
+    int ok=allowed && now>=retry &&
+           gameWindow.windowScene.activationState==UISceneActivationStateForegroundActive;
+    refreshRequest(ok ? (int)ceiling : 60);
+    return ok;
+}
+
+/* Called once per normal presentation, on SDL's game thread. Sustained
+ * misses release the high-rate request before probing again. */
+void wishes_refresh_sample(int midpoint,int late)
+{
+    static double start;
+    static unsigned logic, extra, blocked, last, quiet;
+    if (midpoint) quiet=0;
+    else if (++quiet==8) refreshRequest(60);
+    double now=CACurrentMediaTime();
+    unsigned count=atomic_load_explicit(&shown,memory_order_relaxed);
+    if (start==0 || now-start>4.0) {
+        start=now; last=count; logic=extra=blocked=0;
+        return;
+    }
+    ++logic;
+    extra+=(unsigned)midpoint;
+    blocked+=(unsigned)late;
+    double seconds=now-start;
+    if (seconds<2.0) return;
+    double fps=(count-last)/seconds;
+    wishes_trace("display max=%u request=%d logic=%.1f submitted=%.1f shown=%.1f extra=%u late=%u",
+                 ceiling,requested,logic/seconds,(logic+extra)/seconds,fps,extra,blocked);
+    if (requested>60 && (blocked>12 || (extra>80 && fps<77.0))) {
+        retry=now+8.0;
+        refreshRequest(60);
+    }
+    start=now; last=count; logic=extra=blocked=0;
+}

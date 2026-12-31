@@ -8,6 +8,8 @@ After building into `game/`, double-click **Play Preview.command** for a separat
 
 [Navigation, controls and saves](NAVIGATION.md) · [Source selection](sources.json) · [Port changes](changes.patch)
 
+The angled view adds local weather particles, dusk lighting, moving tree crowns and reflections along tagged shorelines. These effects use the existing voxel cache. See [lighting and weather](ios/README.md#voxel-atmosphere-in-build-18) for viewing locations and renderer tests.
+
 ## Build on Apple silicon
 
 Use a directory without spaces. The current build assumes Homebrew under `/opt/homebrew`, an active Apple developer toolchain with the macOS SDK, and Rosetta 2 for the Intel executable. The build targets macOS 13 or newer. Allow several GB of free space. Linux, Windows and native arm64 builds of this overlay are unverified.
