@@ -697,6 +697,130 @@
      assertf(ptr != NULL, "Sprite pointer must not be NULL");
      return ptr;
  }
+--- a/src/record_mixing.c
++++ b/src/record_mixing.c
+@@ -110,8 +110,6 @@
+ static void Task_SendPacket(u8);
+ static void Task_CopyReceiveBuffer(u8);
+ static void Task_SendPacket_SwitchToReceive(u8);
+-static void *LoadPtrFromTaskData(const u16 *);
+-static void StorePtrInTaskData(void *, u16 *);
+ static u8 GetMultiplayerId_(void);
+ static void *GetPlayerRecvBuffer(u8);
+ static void ReceiveOldManData(OldMan *, size_t, u8);
+@@ -378,7 +376,6 @@
+ #undef tSoundTaskId
+
+ // Task data for Task_MixingRecordsRecv and subsequent tasks
+-#define tSentRecord    data[2] // Used to store a ptr, so data[2] and data[3]
+ #define tNumChunksSent data[4]
+ #define tMultiplayerId data[5]
+ #define tCopyTaskId    data[10]
+@@ -386,7 +383,6 @@
+ // Task data for Task_CopyReceiveBuffer
+ #define tParentTaskId     data[0]
+ #define tNumChunksRecv(i) data[1 + (i)] // Number of chunks of the record received per player
+-#define tRecvRecords      data[5] // Used to store a ptr, so data[5] and data[6]
+
+ static void Task_MixingRecordsRecv(u8 taskId)
+ {
+@@ -460,24 +456,11 @@
+             task->tState = 0;
+             task->tMultiplayerId = GetMultiplayerId_();
+             task->func = Task_SendPacket;
+-            if (Link_AnyPartnersPlayingRubyOrSapphire())
+-            {
+-                StorePtrInTaskData(sSentRecord, (u16*) &task->tSentRecord);
+-                subTaskId = CreateTask(Task_CopyReceiveBuffer, 80);
+-                task->tCopyTaskId = subTaskId;
+-                gTasks[subTaskId].tParentTaskId = taskId;
+-                StorePtrInTaskData(sReceivedRecords, (u16*) &gTasks[subTaskId].tRecvRecords);
+-                sRecordStructSize = sizeof(struct PlayerRecordRS);
+-            }
+-            else
+-            {
+-                StorePtrInTaskData(sSentRecord, (u16*)  &task->tSentRecord);
+-                subTaskId = CreateTask(Task_CopyReceiveBuffer, 80);
+-                task->tCopyTaskId = subTaskId;
+-                gTasks[subTaskId].tParentTaskId = taskId;
+-                StorePtrInTaskData(sReceivedRecords,(u16*) &gTasks[subTaskId].tRecvRecords);
+-                sRecordStructSize = sizeof(struct PlayerRecordEmerald);
+-            }
++            subTaskId = CreateTask(Task_CopyReceiveBuffer, 80);
++            task->tCopyTaskId = subTaskId;
++            gTasks[subTaskId].tParentTaskId = taskId;
++            sRecordStructSize = Link_AnyPartnersPlayingRubyOrSapphire()
++                ? sizeof(struct PlayerRecordRS) : sizeof(struct PlayerRecordEmerald);
+         }
+         break;
+     case 5: // wait 60 frames
+@@ -490,6 +473,18 @@
+     }
+ }
+
++// The final transfer is always a whole block, including the extra
++// block for exact multiples. Never read the allocation past its end.
++static void CopyRecordChunk(u8 *dest, const u8 *src, u32 size, u32 chunk)
++{
++    u32 offset = chunk * BUFFER_CHUNK_SIZE;
++    u32 count = offset < size ? min(size - offset, BUFFER_CHUNK_SIZE) : 0;
++    if (count)
++        memcpy(dest, src + offset, count);
++    if (count < BUFFER_CHUNK_SIZE)
++        memset(dest + count, 0, BUFFER_CHUNK_SIZE - count);
++}
++
+ static void Task_SendPacket(u8 taskId)
+ {
+     struct Task *task = &gTasks[taskId];
+@@ -497,9 +492,7 @@
+     {
+     case 0: // Copy record data chunk to send buffer
+         {
+-            void *recordData = LoadPtrFromTaskData((u16*)&task->tSentRecord) + task->tNumChunksSent * BUFFER_CHUNK_SIZE;
+-
+-            memcpy(gBlockSendBuffer, recordData, BUFFER_CHUNK_SIZE);
++            CopyRecordChunk((u8 *)gBlockSendBuffer, (const u8 *)sSentRecord, sRecordStructSize, task->tNumChunksSent);
+             task->tState++;
+         }
+         break;
+@@ -539,12 +532,12 @@
+         {
+             if ((status >> i) & 1)
+             {
+-                void *dest = LoadPtrFromTaskData((u16*) &task->tRecvRecords) + task->tNumChunksRecv(i) * BUFFER_CHUNK_SIZE + sRecordStructSize * i;
+-                void *src = GetPlayerRecvBuffer(i);
+-                if ((task->tNumChunksRecv(i) + 1) * BUFFER_CHUNK_SIZE > sRecordStructSize)
+-                    memcpy(dest, src, sRecordStructSize - task->tNumChunksRecv(i) * BUFFER_CHUNK_SIZE);
+-                else
+-                    memcpy(dest, src, BUFFER_CHUNK_SIZE);
++                u32 offset = task->tNumChunksRecv(i) * BUFFER_CHUNK_SIZE;
++                if (offset < sRecordStructSize)
++                {
++                    u8 *dest = (u8 *)sReceivedRecords + sRecordStructSize * i + offset;
++                    memcpy(dest, GetPlayerRecvBuffer(i), min(sRecordStructSize - offset, BUFFER_CHUNK_SIZE));
++                }
+                 ResetBlockReceivedFlag(i);
+                 task->tNumChunksRecv(i)++;
+                 if (task->tNumChunksRecv(i) == sRecordStructSize / BUFFER_CHUNK_SIZE + 1)
+@@ -580,17 +573,6 @@
+ {
+     gTasks[taskId].func = Task_ReceivePacket;
+     sReadyToReceive = TRUE;
+-}
+-
+-static void *LoadPtrFromTaskData(const u16 *asShort)
+-{
+-    return (void *)(asShort[0] | (asShort[1] << 16));
+-}
+-
+-static void StorePtrInTaskData(void *records, u16 *asShort)
+-{
+-    asShort[0] = (u32)records;
+-    asShort[1] = ((u32)records >> 16);
+ }
+
+ static u8 GetMultiplayerId_(void)
 --- a/platform/gba_memmap.h
 +++ b/platform/gba_memmap.h
 @@ -29,18 +29,18 @@

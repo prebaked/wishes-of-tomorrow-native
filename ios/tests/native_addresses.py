@@ -124,3 +124,23 @@ int main(void) {
     assert(!sTextSources[63] && *GetSrcPtrFromSprite(gSprites) == 22);
 }
 """)
+
+
+check("Record exchange block boundaries", """
+#define BUFFER_CHUNK_SIZE 200
+#define min(a,b) ((a)<(b)?(a):(b))
+""" + function("record_mixing", "CopyRecordChunk") + """
+int main(void) {
+    u8 dest[BUFFER_CHUNK_SIZE];
+    for (u32 size = 199; size <= 401; ++size) {
+        u8 *bytes = malloc(size);
+        memset(bytes, 7, size);
+        for (u32 block = 0; block <= size / BUFFER_CHUNK_SIZE; ++block) {
+            CopyRecordChunk(dest, bytes, size, block);
+            for (unsigned j = 0; j < BUFFER_CHUNK_SIZE; ++j)
+                assert(dest[j] == (block * BUFFER_CHUNK_SIZE + j < size ? 7 : 0));
+        }
+        free(bytes);
+    }
+}
+""")
