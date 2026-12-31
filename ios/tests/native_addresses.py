@@ -75,3 +75,31 @@ int main(void) {
     assert(!ChooseFollowerText(&info) && calls == 32);
 }
 """)
+
+
+check("Task callbacks and packed words", """
+#define COMMON_DATA
+#define TRUE 1
+#define FALSE 0
+typedef int32_t s32;
+typedef u8 bool8;
+""" + (src.parent / "include/task.h").read_text() +
+      re.sub(r"^#include .*", "", source("task"), flags=re.M) + """
+static int score;
+static void add(u8 id) { score += 1 + id; }
+static void subtract(u8 id) { score -= 1 + id; }
+int main(void) {
+    ResetTasks();
+    u8 a = CreateTask(TaskDummy, 1), b = CreateTask(TaskDummy, 1);
+    SetTaskFuncWithFollowupFunc(a, SwitchTaskToFollowupFunc, add);
+    SetTaskFuncWithFollowupFunc(b, SwitchTaskToFollowupFunc, subtract);
+    SetWordTaskArg(a, 14, 0xfedcba98);
+    RunTasks();
+    RunTasks();
+    assert(score == -1 && GetWordTaskArg(a, 14) == 0xfedcba98);
+    DestroyTask(a);
+    assert(CreateTask(TaskDummy, 1) == a && !sFollowup[a]);
+    ResetTasks();
+    assert(!sFollowup[b]);
+}
+""")
