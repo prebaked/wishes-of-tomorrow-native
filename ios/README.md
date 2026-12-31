@@ -1,4 +1,4 @@
-# iOS development overlay · build 28
+# iOS development overlay · build 29
 
 The pre-change source is on ios/xd-build11-snapshot. This snapshot targets the assembly at cb7845f. The root build describes the pinned dependencies. The artwork, generated assets, game, SDL, signatures, device configuration and profiles stay local. The upstream licenses and credits in the root README apply.
 
@@ -19,6 +19,10 @@ For isolated ARM64 Mac replays install a native SDL2 dylib in game/build and run
 ## Starting the game
 
 Wishes opens on the game title screen. Press Start or tap to reach the main menu. **Continue** opens your manual save. **Load Autosave** shows up to ten checkpoints, newest first, with the location and local time of each save. Use Up and Down to select, Left and Right to switch pages, A to load or B to go back. You can also tap an entry. Selecting a checkpoint returns directly to the field. A later in-game save commits the restored progress to your manual save.
+
+## Build 29 · Script operands
+
+The word reader and lookahead share one decoder. A null message still uses the script buffer, and speaker IDs still select their named entries when the executable starts at a multiple of 4 GiB. The native address test simulates that layout and checks unaligned input and pointer advancement.
 
 ## Build 28 · Native address handling
 
