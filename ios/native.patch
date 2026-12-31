@@ -2099,36 +2099,76 @@
 --- a/src/event_object_movement.c
 +++ b/src/event_object_movement.c
 @@ -2100,7 +2100,9 @@
- 
+
  u8 SpawnSpecialObjectEventParameterized(u16 graphicsId, u8 movementBehavior, u8 localId, s16 x, s16 y, u8 elevation)
  {
 -    struct ObjectEventTemplate objectEventTemplate;
 +    // Temporary objects such as team members have no map script.
 +    // The overworld checks that pointer for special encounter attributes.
 +    struct ObjectEventTemplate objectEventTemplate = {0};
- 
+
      x -= MAP_OFFSET;
      y -= MAP_OFFSET;
-@@ -11809,7 +11811,7 @@
+@@ -2985,6 +2987,20 @@
+         }
+         return TRUE;
+     }
++}
++
++// A spread contains native text pointers, not script words. Only the
++// chosen address is packed for the script VM, as for ordinary messages.
++static const u8 *ChooseFollowerText(const struct FollowerMsgInfoExtended *info)
++{
++    if (!info->textSpread || !info->text)
++        return info->text;
++
++    const u8 *const *choices = (const u8 *const *)info->text;
++    unsigned count = 0;
++    while (count < 4 && choices[count])
++        count++;
++    return count ? choices[Random() % count] : NULL;
+ }
+
+ // Call an applicable follower message script
+@@ -3141,17 +3157,7 @@
+     {
+         emotion = gFollowerConditionalMessages[multi].emotion;
+         ObjectEventEmote(objEvent, emotion);
+-        ctx->data[0] = (u32) gFollowerConditionalMessages[multi].text;
+-        // text choices are spread across array; pick a random one
+-        if (gFollowerConditionalMessages[multi].textSpread)
+-        {
+-            for (i = 0; i < 4; i++)
+-            {
+-                if (!((u32*)gFollowerConditionalMessages[multi].text)[i])
+-                    break;
+-            }
+-            ctx->data[0] = i ? ((u32*)gFollowerConditionalMessages[multi].text)[Random() % i] : 0;
+-        }
++        ctx->data[0] = (u32)(uintptr_t)ChooseFollowerText(&gFollowerConditionalMessages[multi]);
+         ScriptCall(ctx, gFollowerConditionalMessages[multi].script ? gFollowerConditionalMessages[multi].script : gFollowerBasicMessages[emotion].script);
+         return;
+     }
+@@ -11809,7 +11815,7 @@
      u8 taskId = CreateTask(ApplyLevitateMovement, 0xFF);
      struct Task *task = &gTasks[taskId];
- 
+
 -    StoreWordInTwoHalfwords((u16*) &task->data[0], (u32)objectEvent);
 +    task->data[0] = objectEvent - gObjectEvents;
      objectEvent->warpArrowSpriteId = taskId;
      task->data[3] = 0xFFFF;
  }
-@@ -11820,7 +11822,7 @@
+@@ -11820,7 +11826,7 @@
      struct Sprite *sprite;
      struct Task *task = &gTasks[taskId];
- 
+
 -    LoadWordFromTwoHalfwords((u16*) &task->data[0], (u32 *)&objectEvent); // load the map object pointer.
 +    objectEvent = &gObjectEvents[task->data[0]];
      sprite = &gSprites[objectEvent->spriteId];
- 
+
      if (!(task->data[2] & 3))
-@@ -11834,10 +11836,6 @@
- 
+@@ -11834,10 +11840,6 @@
+
  static void DestroyLevitateMovementTask(u8 taskId)
  {
 -    struct ObjectEvent *objectEvent;
@@ -2137,7 +2177,7 @@
 -    LoadWordFromTwoHalfwords((u16*) &task->data[0], (u32 *)&objectEvent); // unused objectEvent
      DestroyTask(taskId);
  }
- 
+
 --- a/src/field_camera.c
 +++ b/src/field_camera.c
 @@ -816,7 +816,7 @@

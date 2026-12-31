@@ -53,3 +53,25 @@ int main(void) {
         assert(tiles[i] == (i / 32 >= 30 && i % 32 >= 29 ? 0x3d23 : 0xfd23));
 }
 """)
+
+
+check("Follower dialogue", """
+struct FollowerMsgInfoExtended { const u8 *text; int textSpread; };
+static unsigned pick, calls;
+static unsigned Random(void) { ++calls; return pick; }
+""" + function("event_object_movement", "ChooseFollowerText") + """
+int main(void) {
+    u8 strings[] = {1,2,3,4};
+    const u8 *choices[] = {strings, strings+1, strings+2, strings+3};
+    struct FollowerMsgInfoExtended info = {strings, 0};
+    assert(ChooseFollowerText(&info) == strings && !calls);
+    info.text = (const u8 *)choices;
+    info.textSpread = 1;
+    for (unsigned n = 4; n > 0; --n) {
+        for (pick = 0; pick < 8; ++pick)
+            assert(ChooseFollowerText(&info) == choices[pick % n]);
+        choices[n-1] = NULL;
+    }
+    assert(!ChooseFollowerText(&info) && calls == 32);
+}
+""")
