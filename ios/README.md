@@ -1,4 +1,4 @@
-# iOS development overlay · build 27
+# iOS development overlay · build 28
 
 The pre-change source is on ios/xd-build11-snapshot. This snapshot targets the assembly at cb7845f. The root build describes the pinned dependencies. The artwork, generated assets, game, SDL, signatures, device configuration and profiles stay local. The upstream licenses and credits in the root README apply.
 
@@ -19,6 +19,12 @@ For isolated ARM64 Mac replays install a native SDL2 dylib in game/build and run
 ## Starting the game
 
 Wishes opens on the game title screen. Press Start or tap to reach the main menu. **Continue** opens your manual save. **Load Autosave** shows up to ten checkpoints, newest first, with the location and local time of each save. Use Up and Down to select, Left and Right to switch pages, A to load or B to go back. You can also tap an entry. Selecting a checkpoint returns directly to the field. A later in-game save commits the restored progress to your manual save.
+
+## Build 28 · Native address handling
+
+The ARM64 overlay now keeps full-width task callbacks, text sprite sources, Pokédex tilemaps, and channel pointers. Follower text choices are read at native stride. Event scripts use their original 32-bit offsets relative to native buffers. Record mixing uses its existing buffers and pads the final send block. Factory swap text fades read the interface palette directly.
+
+Run `python3 tests/native_addresses.py` in the iOS folder after applying the patch. The test compiles focused functions with AddressSanitizer and UndefinedBehaviorSanitizer. Its packet checks cover partial and exact blocks. A live multiplayer session remains untested. Follow with the animation, field, and story suites.
 
 ## Build 27 · Move learning on ARM64
 
