@@ -104,7 +104,7 @@
 @@ -18,10 +18,7 @@
  void SetItemMenuSwapLineInvisibility(bool8 invisible);
  void UpdateItemMenuSwapLinePos(u8 y);
- 
+
 -// Note: Because of removing gDecompressionBuffer and allowing to create more than one berry sprite at a time, the memory for gfx is allocated dynamically.
 -// For CreateBerryTagSprite and CreateSpinningBerrySprite, the allocated ptr is stored in two last data fields(data[6], data[7]), so make sure to NOT put anything in there!
 -// The corresponding code has already been edited in berry_tag_screen.c and berry_blender.c
@@ -1744,7 +1744,7 @@
          DestroyTask(taskId);
      }
 @@ -1277,9 +1276,8 @@
- 
+
  static void ExecuteFuncAfterButtonPress(void (*func)(void))
  {
 -    u8 taskId = CreateTask(Task_ExecuteFuncAfterButtonPress, 1);
@@ -1753,7 +1753,7 @@
 +    gApprenticeFunc = func;
 +    CreateTask(Task_ExecuteFuncAfterButtonPress, 1);
  }
- 
+
  static void UNUSED ExecuteFollowupFuncAfterButtonPress(TaskFunc task)
 --- a/src/battle_anim.c
 +++ b/src/battle_anim.c
@@ -2158,7 +2158,7 @@
 +        return GIMMICK_NONE;
      return gBattleStruct->gimmick.activeGimmick[GetBattlerSide(battler)][gBattlerPartyIndexes[battler]];
  }
- 
+
 --- a/src/battle_interface.c
 +++ b/src/battle_interface.c
 @@ -2611,6 +2611,7 @@
@@ -2194,7 +2194,7 @@
 @@ -563,6 +563,13 @@
      objGfx1 = 0;
      objGfx2 = 0;
- 
+
 +    // Trainer selection uses the previous room as a zero-based index.
 +    // A missing challenge has no previous room or opponent to restore.
 +    if ((sRoomType == PIKE_ROOM_SINGLE_BATTLE || sRoomType == PIKE_ROOM_HARD_BATTLE
@@ -2206,16 +2206,16 @@
      {
      case PIKE_ROOM_SINGLE_BATTLE:
 @@ -1447,7 +1454,7 @@
- 
+
      TRAINER_BATTLE_PARAM.opponentB = trainerId;
      SetBattleFacilityTrainerGfxId(TRAINER_BATTLE_PARAM.opponentB, 1);
 -    if (gSaveBlock2Ptr->frontier.curChallengeBattleNum < NUM_PIKE_ROOMS)
 +    if (gSaveBlock2Ptr->frontier.curChallengeBattleNum >= 2 && gSaveBlock2Ptr->frontier.curChallengeBattleNum < NUM_PIKE_ROOMS)
          gSaveBlock2Ptr->frontier.trainerIds[gSaveBlock2Ptr->frontier.curChallengeBattleNum - 2] = TRAINER_BATTLE_PARAM.opponentB;
  }
- 
+
 @@ -1587,6 +1594,8 @@
- 
+
      for (i = 0; i < FRONTIER_PARTY_SIZE; i++)
      {
 +        if (gSaveBlock2Ptr->frontier.selectedPartyMons[i] == 0 || gSaveBlock2Ptr->frontier.selectedPartyMons[i] > PARTY_SIZE)
@@ -2224,7 +2224,7 @@
                                    MON_DATA_HELD_ITEM);
          gSaveBlock2Ptr->frontier.pikeHeldItemsBackup[i] = heldItem;
 @@ -1599,6 +1608,8 @@
- 
+
      for (i = 0; i < FRONTIER_PARTY_SIZE; i++)
      {
 +        if (gSaveBlock2Ptr->frontier.selectedPartyMons[i] == 0 || gSaveBlock2Ptr->frontier.selectedPartyMons[i] > PARTY_SIZE)
@@ -2237,7 +2237,7 @@
 @@ -1216,6 +1216,13 @@
  {
      int i, j, k, l;
- 
+
 +    // A restored map may have no registered team. Never index before
 +    // the saved party or commit a partial restore in that case.
 +    for (i = 0; i < FRONTIER_PARTY_SIZE; i++)
@@ -2290,7 +2290,7 @@
 --- a/src/battle_special.c
 +++ b/src/battle_special.c
 @@ -126,6 +126,17 @@
- 
+
  void SetEReaderTrainerGfxId(void)
  {
 +    // The basement starts a battle automatically unless VAR_TEMP_1
@@ -2306,7 +2306,7 @@
 +    }
      SetBattleFacilityTrainerGfxId(TRAINER_EREADER, 0);
  }
- 
+
 --- a/src/battle_util.c
 +++ b/src/battle_util.c
 @@ -6524,7 +6524,8 @@
@@ -2332,17 +2332,17 @@
 @@ -691,7 +691,8 @@
      else
          y = tBerryY;
- 
+
 -    gSprites[sBerryTag->berrySpriteId].y2 = y;
 +    if (sBerryTag->berrySpriteId < MAX_SPRITES)
 +        gSprites[sBerryTag->berrySpriteId].y2 = y;
      for (i = 0; i < FLAVOR_COUNT; i++)
          gSprites[sBerryTag->flavorCircleIds[i]].y2 = y;
- 
+
 --- a/src/dexnav.c
 +++ b/src/dexnav.c
 @@ -2339,7 +2339,9 @@
- 
+
  static void DexNav_RunSetup(void)
  {
 -    while (!DexNav_DoGfxSetup()) {}
@@ -2350,7 +2350,7 @@
 +    // A busy loop here prevents the next frame from ever running.
 +    DexNav_DoGfxSetup();
  }
- 
+
  // Entry point for the dexnav GUI
 --- a/src/diploma.c
 +++ b/src/diploma.c
@@ -2533,7 +2533,7 @@
 @@ -563,10 +563,9 @@
      }
  }
- 
+
 -#define tFramesHi data[0]
 -#define tFramesLo data[1]
 -#define tGfxHi data[2]
@@ -2545,7 +2545,7 @@
  #define tCounter data[5]
  #define tX data[6]
 @@ -574,7 +573,7 @@
- 
+
  // Draws a single frame of the door animation, or skips drawing to wait between frames.
  // Returns FALSE when the final frame has been reached
 -static bool32 AnimateDoorFrame(struct DoorGraphics *gfx, struct DoorAnimFrame *frames, s16 *data)
@@ -2554,7 +2554,7 @@
      if (tCounter == 0)
          DrawDoor(gfx, &frames[tFrameId], tX, tY);
 @@ -594,11 +593,7 @@
- 
+
  static void Task_AnimateDoor(u8 taskId)
  {
 -    u16 *data = (u16*) gTasks[taskId].data;
@@ -2565,11 +2565,11 @@
 +    if (!AnimateDoorFrame(sDoorGraphicsActive, sDoorFrames, gTasks[taskId].data))
          DestroyTask(taskId);
  }
- 
+
 @@ -634,11 +629,8 @@
          tX = x;
          tY = y;
- 
+
 -        tFramesLo = (u32)frames;
 -        tFramesHi = (u32)frames >> 16;
 -
@@ -2577,7 +2577,7 @@
 -        tGfxHi = (u32)gfx >> 16;
 +        sDoorFrames = frames;
 +        sDoorGraphicsActive = gfx;
- 
+
          return taskId;
      }
 --- a/src/field_effect.c
@@ -2622,7 +2622,7 @@
  #define tBgVert      data[6]
  #define tMonSpriteId data[15]
 +static IntrCallback sFieldMoveVBlank[NUM_TASKS];
- 
+
  // Sprite data for field move mon sprite
  #define sSpecies       data[0]
 @@ -2949,7 +2950,7 @@
@@ -2688,14 +2688,14 @@
 --- a/src/field_player_avatar.c
 +++ b/src/field_player_avatar.c
 @@ -1787,7 +1787,7 @@
- 
+
  void InitPlayerAvatar(s16 x, s16 y, enum Direction direction, enum Gender gender)
  {
 -    struct ObjectEventTemplate playerObjEventTemplate;
 +    struct ObjectEventTemplate playerObjEventTemplate = {0};
      u8 objectEventId;
      struct ObjectEvent *objectEvent;
- 
+
 --- a/src/fldeff_rocksmash.c
 +++ b/src/fldeff_rocksmash.c
 @@ -110,7 +110,7 @@
@@ -2738,7 +2738,7 @@
  #define tScrollOffset data[3]
 -#define tListPointerElemId 4
 +static u16 *sBannedListByTask[NUM_TASKS];
- 
+
  static u16 *MakeCaughtBannesSpeciesList(u32 totalBannedSpecies)
  {
 @@ -3375,7 +3375,7 @@
@@ -2821,14 +2821,14 @@
 +++ b/src/item_menu_icons.c
 @@ -664,7 +664,8 @@
      dynamicGfx->images[0].relativeFrames = FALSE;
- 
+
      spriteId = CreateSprite(&newSprTemplate, x, y, 0);
 -    StoreWordInTwoHalfwords((u16 *) &gSprites[spriteId].data[BERRY_ICON_GFX_PTR_DATA_ID], (u32) dynamicGfx);
 +    if (spriteId == MAX_SPRITES)
 +        Free(dynamicGfx);
      return spriteId;
  }
- 
+
 @@ -677,7 +678,7 @@
  u32 CreateSpinningBerrySprite(u32 berryId, s32 x, s32 y, bool32 startAffine)
  {
@@ -2836,17 +2836,17 @@
 -    if (startAffine)
 +    if (startAffine && spriteId != MAX_SPRITES)
          StartSpriteAffineAnim(&gSprites[spriteId], 1);
- 
+
      return spriteId;
 @@ -685,16 +686,19 @@
- 
+
  void DestroyBerryIconSprite(u32 spriteId, u32 berryId, bool32 freePal)
  {
 -    DestroyBerryIconSpritePtr(&gSprites[spriteId], berryId, freePal);
 +    if (spriteId < MAX_SPRITES)
 +        DestroyBerryIconSpritePtr(&gSprites[spriteId], berryId, freePal);
  }
- 
+
  void DestroyBerryIconSpritePtr(struct Sprite *sprite, u32 berryId, bool32 freePal)
  {
 -    u32 gfxBuffer;
@@ -2880,7 +2880,7 @@
 @@ -682,6 +682,13 @@
  {
      bool8 retVal;
- 
+
 +    if (gRfuLinkStatus == NULL || idx >= ARRAY_COUNT(gRfuLinkStatus->partner))
 +    {
 +        memset(gameData, 0, RFU_GAME_NAME_LENGTH);
@@ -3203,7 +3203,7 @@
 @@ -581,17 +583,9 @@
  {
      gMain.intrCheck &= ~INTR_FLAG_VBLANK;
- 
+
 -    if (gWirelessCommType != 0)
 -    {
 -        // Desynchronization may occur if wireless adapter is connected
@@ -3219,7 +3219,7 @@
 +    // that enable the wireless lobby flag. No IRQ can break a spin loop.
 +    VBlankIntrWait();
  }
- 
+
  void SetTrainerHillVBlankCounter(u32 *counter)
 --- a/src/main_menu_bw.c
 +++ b/src/main_menu_bw.c
@@ -3950,7 +3950,7 @@
 --- a/src/pokemon_jump.c
 +++ b/src/pokemon_jump.c
 @@ -173,6 +173,7 @@
- 
+
  struct PokemonJumpGfx
  {
 +    void (*update)(void);
@@ -3967,7 +3967,7 @@
      switch (tState)
      {
 @@ -3009,7 +3010,7 @@
- 
+
  static void SetUpPokeJumpGfxFunc(void (*func)(void))
  {
 -    SetWordTaskArg(sPokemonJumpGfx->taskId, 0, (u32) func);
@@ -3986,7 +3986,7 @@
 +        sPokemonJumpGfx->update();
      }
  }
- 
+
 --- a/src/pokemon_storage_system.c
 +++ b/src/pokemon_storage_system.c
 @@ -1902,7 +1902,7 @@
@@ -4028,7 +4028,7 @@
      {
          if (sStorage->boxOption == OPTION_SELECT_MON)
 @@ -3891,6 +3895,7 @@
- 
+
  static void FreePokeStorageData(void)
  {
 +    SetVBlankCallback(NULL);
@@ -4045,10 +4045,10 @@
 +    static const u16 ALIGNED(4) blankPalette[16] = {0};
 +    struct SpritePalette palette = {blankPalette, PALTAG_DISPLAY_MON};
      struct SpriteTemplate template = sSpriteTemplate_DisplayMon;
- 
+
      for (i = 0; i < MON_PIC_SIZE; i++)
 @@ -5175,7 +5183,9 @@
- 
+
  static void SetMovingMonPriority(u8 priority)
  {
 -    sStorage->movingMonSprite->oam.priority = priority;
@@ -4056,7 +4056,7 @@
 +    if (sStorage->movingMonSprite != NULL)
 +        sStorage->movingMonSprite->oam.priority = priority;
  }
- 
+
  static void SpriteCB_HeldMon(struct Sprite *sprite)
 --- a/src/pokemon_summary_screen.c
 +++ b/src/pokemon_summary_screen.c
@@ -4530,9 +4530,9 @@
 --- a/src/script_menu.c
 +++ b/src/script_menu.c
 @@ -52,6 +52,7 @@
- 
+
  static u8 sLilycoveSSTidalSelections[SSTIDAL_SELECTION_COUNT];
- 
+
 +extern struct ListMenu *WishesListForTask(u8 listTaskId);
  static void FreeListMenuItems(struct ListMenuItem *items, u32 count);
  static void Task_HandleScrollingMultichoiceInput(u8 taskId);
@@ -4554,12 +4554,12 @@
 -    list = (void *) gTasks[gTasks[taskId].data[0]].data;
 +    list = WishesListForTask(gTasks[taskId].data[0]);
      ListMenuChangeSelectionFull(list, TRUE, FALSE, initialRow, TRUE);
- 
+
      if (sDynamicMenuEventId != DYN_MULTICHOICE_CB_NONE && sDynamicListMenuEventCollections[sDynamicMenuEventId].OnSelectionChanged)
 @@ -530,7 +530,7 @@
              RemoveScrollIndicatorArrowPair(gTasks[taskId].data[6]);
          }
- 
+
 -        LoadWordFromTwoHalfwords((u16*) &gTasks[taskId].data[3], (u32* )(&items));
 +        items = (struct ListMenuItem *)WishesListForTask(gTasks[taskId].data[0])->template.items;
          FreeListMenuItems(items, gTasks[taskId].data[5]);
@@ -4575,7 +4575,7 @@
 -#define tCallbackLo data[9]
 +// Save the choice across the fade. A native callback cannot fit in two halfwords.
 +#define tSelling data[8]
- 
+
  static void Task_HandleShopMenuBuy(u8 taskId)
  {
      s16 *data = gTasks[taskId].data;
@@ -4605,11 +4605,11 @@
 +        SetMainCallback2(next);
      }
  }
- 
+
 @@ -961,6 +960,8 @@
              (u16)sShopData->viewportObjects[i][Y_COORD] * 16 + 48 - graphicsInfo->height / 2,
              2);
- 
+
 +        if (spriteId == MAX_SPRITES)
 +            continue;
          if (BuyMenuCheckIfObjectEventOverlapsMenuBg(sShopData->viewportObjects[i]) == TRUE)
@@ -4622,13 +4622,13 @@
 -#undef tCallbackHi
 -#undef tCallbackLo
 +#undef tSelling
- 
+
  void CreateZShardMartMenu(const u16 *itemsForSale)
  {
 --- a/src/slot_machine.c
 +++ b/src/slot_machine.c
 @@ -422,8 +422,7 @@
- 
+
  static void CB2_SlotMachineSetup(void);
  static void CB2_SlotMachine(void);
 -static void PlaySlotMachine_Internal(u8, MainCallback);
@@ -4639,7 +4639,7 @@
  static void SlotMachineSetup_InitOAM(void);
 @@ -1033,7 +1032,8 @@
      u8 taskId;
- 
+
      sSlotMachine = AllocZeroed(sizeof(*sSlotMachine));
 -    PlaySlotMachine_Internal(machineId, exitCallback);
 +    sSlotMachine->machineId = machineId;
@@ -4650,7 +4650,7 @@
 @@ -1120,31 +1120,6 @@
      SetGpuReg(REG_OFFSET_WINOUT, sSlotMachine->winOut);
  }
- 
+
 -#define tMachineId    data[0]
 -#define tExitCallback data[1]
 -
@@ -4682,7 +4682,7 @@
 @@ -1198,7 +1173,6 @@
  {
      u8 i;
- 
+
 -    SlotMachine_InitFromTask();
      sSlotMachine->state = SLOTTASK_UNFADE;
      sSlotMachine->pikaPowerBolts = 0;
@@ -4762,7 +4762,7 @@
 +    FREE_AND_SET_NULL(sSlotMachine);
 +    SetMainCallback2(next);
  }
- 
+
  # undef tTimer
 --- a/src/task.c
 +++ b/src/task.c
@@ -4873,7 +4873,7 @@
 @@ -980,7 +984,7 @@
      struct Task *task = &gTasks[taskId];
      struct ObjectEvent *objEvent;
- 
+
 -    LoadWordFromTwoHalfwords((u16*) &task->tObjEvent, (u32 *)&objEvent);
 +    objEvent = &gObjectEvents[task->tObjEvent];
      if (!task->data[7])
@@ -4886,7 +4886,7 @@
 -    StoreWordInTwoHalfwords((u16*) &gTasks[CreateTask(Task_SetBuriedTrainerMovement, 0)].tObjEvent, (u32)objEvent);
 +    gTasks[CreateTask(Task_SetBuriedTrainerMovement, 0)].tObjEvent = objEvent - gObjectEvents;
  }
- 
+
  void DoTrainerApproach(void)
 --- a/src/visible.h
 +++ b/src/visible.h
