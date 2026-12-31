@@ -186,3 +186,36 @@ factory = source("battle_factory_screen")
 assert "sPokeballGray_Pal[37]" not in factory
 assert factory.count("sInterface_Pal[5]") == 3
 assert "pal[ARRAY_COUNT(sSwapText_Pal)]" in function("battle_factory_screen", "Swap_PrintMonSpeciesAtFade")
+
+
+check("Channel clear", """
+#define ID_NUMBER 42
+#define MAX_DIRECTSOUND_CHANNELS 12
+typedef int32_t s32;
+struct SoundChannel { u8 statusFlags; uintptr_t other; };
+struct CgbChannel { u8 statusFlags; u32 other; };
+struct SoundInfo {
+    u32 ident;
+    struct SoundChannel chans[MAX_DIRECTSOUND_CHANNELS];
+    struct CgbChannel *cgbChans;
+    void (*CgbOscOff)(int);
+};
+static struct SoundInfo state;
+#define SOUND_INFO_PTR (&state)
+static int calls;
+static void off(int i) { assert(i == ++calls); }
+""" + function("m4a", "SoundClear") + """
+int main(void) {
+    struct CgbChannel extra[4];
+    memset(extra, 1, sizeof(extra));
+    memset(state.chans, 1, sizeof(state.chans));
+    state.ident = ID_NUMBER;
+    state.CgbOscOff = off;
+    state.cgbChans = extra;
+    SoundClear();
+    assert(calls == 4 && state.ident == ID_NUMBER);
+    for (int i = 0; i < 4; ++i) assert(!extra[i].statusFlags && extra[i].other);
+    for (int i = 0; i < MAX_DIRECTSOUND_CHANNELS; ++i)
+        assert(!state.chans[i].statusFlags && state.chans[i].other);
+}
+""")

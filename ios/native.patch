@@ -3108,7 +3108,7 @@
 --- a/src/m4a.c
 +++ b/src/m4a.c
 @@ -122,6 +122,10 @@
- 
+
  void m4aSongNumStart(u16 n)
  {
 +    // Last entry in the bundled song_table.inc. Some move scripts put a
@@ -3119,7 +3119,7 @@
      /* Mixer init is skipped on macOS, so gMPlayTable's players are not open
       * and its relocated pointers are not safe to chase. Silence until the
 @@ -139,6 +143,10 @@
- 
+
  void m4aSongNumStartOrChange(u16 n)
  {
 +    // Last entry in the bundled song_table.inc. Some move scripts put a
@@ -3130,7 +3130,7 @@
      if (SOUND_INFO_PTR == NULL || SOUND_INFO_PTR->ident != ID_NUMBER)
          return;
 @@ -164,6 +172,10 @@
- 
+
  static void UNUSED m4aSongNumStartOrContinue(u16 n)
  {
 +    // Last entry in the bundled song_table.inc. Some move scripts put a
@@ -3141,7 +3141,7 @@
      const struct Song *songTable = gSongTable;
      const struct Song *song = &songTable[n];
 @@ -179,6 +191,10 @@
- 
+
  void m4aSongNumStop(u16 n)
  {
 +    // Last entry in the bundled song_table.inc. Some move scripts put a
@@ -3152,7 +3152,7 @@
      if (SOUND_INFO_PTR == NULL || SOUND_INFO_PTR->ident != ID_NUMBER)
          return;
 @@ -194,6 +210,10 @@
- 
+
  static void UNUSED m4aSongNumContinue(u16 n)
  {
 +    // Last entry in the bundled song_table.inc. Some move scripts put a
@@ -3162,15 +3162,33 @@
      const struct MusicPlayer *mplayTable = gMPlayTable;
      const struct Song *songTable = gSongTable;
      const struct Song *song = &songTable[n];
+@@ -546,7 +566,7 @@
+     {
+         ((struct SoundChannel *)chan)->statusFlags = 0;
+         i--;
+-        chan = (void *)((s32)chan + sizeof(struct SoundChannel));
++        chan = (struct SoundChannel *)chan + 1;
+     }
+
+     chan = soundInfo->cgbChans;
+@@ -560,7 +580,7 @@
+             soundInfo->CgbOscOff(i);
+             ((struct CgbChannel *)chan)->statusFlags = 0;
+             i++;
+-            chan = (void *)((s32)chan + sizeof(struct CgbChannel));
++            chan = (struct CgbChannel *)chan + 1;
+         }
+     }
+
 @@ -1595,7 +1615,7 @@
      READ_XCMD_BYTE(wav, 2)
      READ_XCMD_BYTE(wav, 3)
- 
+
 -    track->tone.wav = (struct WaveData *)wav;
 +    track->tone.wav = (struct WaveData *)ios_ptr(wav);
      track->cmdPtr += 4;
  }
- 
+
 --- a/src/main.c
 +++ b/src/main.c
 @@ -241,6 +241,8 @@
