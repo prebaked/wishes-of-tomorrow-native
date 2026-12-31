@@ -251,10 +251,12 @@
      frame.save_pending = false;
      return 0;
  }
-@@ -405,7 +427,19 @@
+@@ -405,7 +427,21 @@
      }
      if (frame.exit_requested)
          return FRAME_EXIT;
++    extern int wishes_angled_frame;
++    wishes_angled_frame=0;
 +    wishes_trace_frame();
 +#if defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) || defined(WISHES_TEST_ADAPTIVE)
 +    extern int wishes_battle_active(void), wishes_want_midpoint(void);
@@ -865,7 +867,7 @@
  #endif
 --- a/platform/north_scene.c
 +++ b/platform/north_scene.c
-@@ -580,3 +580,6 @@
+@@ -604,3 +604,6 @@
      if(raw) fwrite(pixels,sizeof(*pixels),W*H,raw);
  }
  #endif
@@ -915,7 +917,13 @@
 +int wishes_voxel_active(void) { return voxel_enabled; }
 --- a/platform/video.c
 +++ b/platform/video.c
-@@ -34,6 +34,9 @@
+@@ -30,10 +30,14 @@
+ #include "video.h"
+-
++
+ #include <errno.h>
+ #include <stdio.h>
++#include <stdlib.h>
  #include <string.h>
  
  #include <SDL.h>
@@ -925,7 +933,15 @@
  
  #include "fastforward.h"
  #include "font.h"
-@@ -161,10 +164,7 @@
+@@ -65,6 +69,7 @@
+     SDL_Window *window;
+     SDL_Renderer *renderer;
+     SDL_Texture *texture;
++    SDL_Texture *field;
+     SDL_Texture *overlay;   /* NULL unless the overlay is started */
+     SDL_Texture *indicator; /* NULL unless fast-forward is started */
+     SDL_Rect indicator_place;
+@@ -161,14 +166,17 @@
      state.renderer = SDL_CreateRenderer(state.window, -1, 0);
      if (state.renderer == NULL)
          return sdl_error("SDL_CreateRenderer");
@@ -937,7 +953,17 @@
      state.texture = SDL_CreateTexture(state.renderer, VIDEO_TEXTURE_FORMAT, SDL_TEXTUREACCESS_STREAMING,
                                        (int)VIDEO_WIDTH, (int)VIDEO_HEIGHT);
      if (state.texture == NULL)
-@@ -200,31 +200,147 @@
+         return sdl_error("SDL_CreateTexture");
++    state.field=SDL_CreateTexture(state.renderer,SDL_PIXELFORMAT_ARGB8888,
++                                  SDL_TEXTUREACCESS_STREAMING,480,320);
++    if (state.field && SDL_SetTextureScaleMode(state.field,SDL_ScaleModeLinear)!=0) {
++        SDL_DestroyTexture(state.field);
++        state.field=NULL;
++    }
+     if (overlay_enabled() && create_overlay(cfg->scale) != 0)
+         return -1;
+     return fastforward_enabled() ? create_indicator() : 0;
+@@ -200,31 +208,213 @@
      return 0;
  }
  
@@ -1025,6 +1051,64 @@
 +    return display_field(frame);
 +}
 +
++/* Subdivide each gameplay pixel before the final linear display resize.
++ * A matching pair of neighbors can continue a sloping edge through
++ * one corner. An isolated dot or one-pixel line retains its center.
++ * The native-resolution map, palettes and UI mask remain read-only. */
++extern int wishes_angled_frame;
++extern uint8_t wishes_layers[160][240];
++
++static inline int color_distance(unsigned a,unsigned b)
++{
++    int r=(int)(a&31u)-(int)(b&31u);
++    int g=(int)((a>>5)&31u)-(int)((b>>5)&31u);
++    int bl=(int)((a>>10)&31u)-(int)((b>>10)&31u);
++    return abs(r)+2*abs(g)+abs(bl);
++}
++
++static inline unsigned field_corner(unsigned center,unsigned a,unsigned b,
++                                    unsigned across_a,unsigned across_b)
++{
++    if (a==center || b==center || a==across_a || b==across_b) return center;
++    int delta=color_distance(a,b);
++    if (delta>14 || delta*2>=color_distance(a,center) ||
++        delta*2>=color_distance(b,center) || delta>=color_distance(across_a,a) ||
++        delta>=color_distance(across_b,b)) return center;
++    unsigned ab=(a & b)+(((a^b)&0x7bdeu)>>1);
++    unsigned rb=((ab&0x7c1fu)*5u+(center&0x7c1fu)*3u+0x1004u)>>3;
++    unsigned g=((ab&0x03e0u)*5u+(center&0x03e0u)*3u+0x80u)>>3;
++    return (rb&0x7c1fu)|(g&0x03e0u);
++}
++
++static inline uint32_t field_rgb(unsigned c)
++{
++    unsigned v=((c&31u)<<19)|((c&0x3e0u)<<6)|((c&0x7c00u)>>7);
++    return 0xff000000u | v | ((v>>5)&0x070707u);
++}
++
++static void enlarge_field(const uint16_t *image,uint32_t *dst)
++{
++    for (int y=0;y<160;++y) {
++        const uint16_t *row=image+y*240;
++        uint32_t *to=dst+y*960;
++        for (int x=0;x<240;++x,to+=2) {
++            const uint16_t *p=row+x;
++            unsigned c=*p;
++            if (x==0 || x==239 || y==0 || y==159 || wishes_layers[y][x]==254 ||
++                wishes_layers[y-1][x]==254 || wishes_layers[y+1][x]==254 ||
++                wishes_layers[y][x-1]==254 || wishes_layers[y][x+1]==254 ||
++                p[-1]==p[1] || p[-240]==p[240]) {
++                to[0]=to[1]=to[480]=to[481]=field_rgb(c);
++                continue;
++            }
++            to[0]=field_rgb(field_corner(c,p[-1],p[-240],p[1],p[240]));
++            to[1]=field_rgb(field_corner(c,p[1],p[-240],p[-1],p[240]));
++            to[480]=field_rgb(field_corner(c,p[-1],p[240],p[1],p[-240]));
++            to[481]=field_rgb(field_corner(c,p[1],p[240],p[-1],p[-240]));
++        }
++    }
++}
++
 +static int display_field(const uint16_t *frame)
 +{
 +    extern int padcheck;
@@ -1059,11 +1143,20 @@
 +            fprintf(stderr,"Feedback %u help=%d\n",last,overlay_shown());
 +        }
 +    }
-+    if (SDL_UpdateTexture(state.texture, NULL, shown, TEXTURE_PITCH) != 0)
++    SDL_Texture *target=state.texture;
++    extern int wishes_battle_active(void);
++    if (state.field && shown==frame && (wishes_angled_frame || wishes_battle_active())) {
++        static uint32_t filtered[480*320];
++        enlarge_field(frame,filtered);
++        if (SDL_UpdateTexture(state.field,NULL,filtered,480*4)==0)
++            target=state.field;
++    }
++    if (target==state.texture && SDL_UpdateTexture(state.texture, NULL, shown, TEXTURE_PITCH) != 0)
          return sdl_error("SDL_UpdateTexture");
      if (SDL_RenderClear(state.renderer) != 0)
          return sdl_error("SDL_RenderClear");
-     if (SDL_RenderCopy(state.renderer, state.texture, NULL, NULL) != 0)
+-    if (SDL_RenderCopy(state.renderer, state.texture, NULL, NULL) != 0)
++    if (SDL_RenderCopy(state.renderer, target, NULL, NULL) != 0)
          return sdl_error("SDL_RenderCopy");
 +    const SDL_Rect box = state.indicator_place;
 +    SDL_Rect indicator = {box.x * view.w / VIDEO_WIDTH, box.y * view.h / VIDEO_HEIGHT,
@@ -1088,7 +1181,7 @@
  #endif
      return 0;
  }
-@@ -249,13 +365,32 @@
+@@ -249,13 +439,32 @@
      return (SDL_GetWindowFlags(state.window) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
  }
  
@@ -1121,6 +1214,15 @@
          if (on_event != NULL)
              on_event(&event, ctx);
          if (event.type == SDL_QUIT || (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_CLOSE))
+@@ -270,6 +479,8 @@
+         SDL_DestroyTexture(state.indicator);
+     if (state.overlay != NULL)
+         SDL_DestroyTexture(state.overlay);
++    if (state.field) SDL_DestroyTexture(state.field);
++    state.field=NULL;
+     if (state.texture != NULL)
+         SDL_DestroyTexture(state.texture);
+     if (state.renderer != NULL)
 --- /dev/null
 +++ b/platform/wishes_fit.h
 @@ -0,0 +1,10 @@

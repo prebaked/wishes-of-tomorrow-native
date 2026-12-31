@@ -57,6 +57,26 @@ def grass_tiles(layout):
     return tiles
 
 
+@lru_cache(None)
+def counter_tiles(name,frlg):
+    """Read interaction semantics in both supported map formats."""
+    if name not in banks:
+        return set()
+    data=(banks[name]/'metatile_attributes.bin').read_bytes()
+    size,mask=(4,511) if frlg else (2,255)
+    records=array('I' if frlg else 'H',data[:len(data)//size*size])
+    counter=behaviors.index('MB_COUNTER')  # MB_FRLG_COUNTER has the same value.
+    return {i for i,v in enumerate(records) if v&mask==counter}
+
+
+def counter_ids(layout):
+    frlg=layout.get('layout_version')=='frlg'
+    split=640 if frlg else 512
+    primary=counter_tiles(layout['primary_tileset'],frlg)
+    secondary=counter_tiles(layout['secondary_tileset'],frlg)
+    return {t for t in primary if t<split}|{split+t for t in secondary}
+
+
 class World(MapModel):
     def __init__(self, dest, n, layout):
         self.width, self.height = layout['width'], layout['height']
@@ -72,6 +92,7 @@ class World(MapModel):
         self.ground = bytearray(len(self.cells))
         self.replace = {}
         self.grass=grass_tiles(layout)
+        self.counters=counter_ids(layout)
         self.bank = layout['secondary_tileset'][9:]
         self.primary = layout['primary_tileset'][9:]
         self.snow = layout['secondary_tileset'] == 'gTileset_SnowStone'
@@ -214,6 +235,52 @@ class World(MapModel):
         for i,cell in enumerate(self.cells):
             z,x=divmod(i,self.width)
             by_id.setdefault(cell&1023,[]).append((x,z))
+
+        # Counters can carry a different graphic on every tile. Use the
+        # interaction flag and solid footprint, never the height of the
+        # art behind it. Raised faces and caps stay in the blocked cell.
+        # This leaves room for any actor to stand on either side.
+        def service_surfaces():
+            tagged={(x,z) for t in self.counters for x,z in by_id.get(t,())
+                    if blocked(x,z) and (x,z) not in self.warps}
+            if not tagged:
+                return
+            def clear(x,z):
+                return (0<=x<self.width and 0<=z<self.height and not blocked(x,z)
+                        and (x,z) not in self.warps and self.tile(x,z)>0
+                        and self.cells[z*self.width+x]>>12!=1)
+            floors=Counter(c&1023 for i,c in enumerate(self.cells)
+                           if clear(i%self.width,i//self.width))
+            if not floors:
+                return
+            default=floors.most_common(1)[0][0]
+            span=set(tagged)
+            for x,z in tagged:
+                # Include the matching end pieces of horizontal runs
+                # when their atlas neighbors and collision agree.
+                for step in (-1,1):
+                    u=x+step
+                    if ((x-step,z) in tagged and 0<=u<self.width and blocked(u,z)
+                        and self.tile(u,z)==self.tile(x,z)+step and clear(u,z+1)):
+                        span.add((u,z))
+            for x,z in sorted(span):
+                floor=self.tile(x,z+1) if clear(x,z+1) else default
+                if floors[floor]<3:
+                    floor=default
+                stand(x,z,1,floor,7,10,'counter',lift=1.2)
+                # Straddling art often leaves a few rows of the worktop
+                # painted on a walkable tile. Remove only a matching
+                # fringe where most of that tile is the floor itself.
+                if (x,z) in claimed and clear(x,z-1) and self.tile(x,z-1) not in self.grass:
+                    above=self.tile(x,z-1)
+                    if above!=floor and above not in self.counters:
+                        same=sum(self.ink(above,u,v)==self.ink(floor,u,v)
+                                 for v in range(12) for u in range(16))
+                        if same>=180 and self.tile(x,z)-above==8:
+                            claimed[x,z-1]=floor
+
+        if self.counters:
+            service_surfaces()
 
         if self.snow:
             snow={0x779b,0x7337}
@@ -360,10 +427,6 @@ class World(MapModel):
                     t=self.tile(x,z)
                     if not blocked(x,z) or t<0x208 or t==floor or (x,z) in self.warps:
                         continue
-                    if self.bank=='FrostwoodPC' and t in (0x2ad,0x2ae,0x2af):
-                        if self.tile(x,z-1) in (0x2a5,0x2a6,0x2a7):
-                            stand(x,z,2,floor,17,12,'counter')
-                            continue
                     if z==self.height-1 or (x,z) in claimed:
                         continue
                     if self.bank=='FrostwoodBar':

@@ -1,4 +1,4 @@
-# iOS development overlay · build 24
+# iOS development overlay · build 25
 
 The pre-change source is on ios/xd-build11-snapshot. This snapshot targets the assembly at cb7845f. The root build describes the pinned dependencies. The artwork, generated assets, game, SDL, signatures, device configuration and profiles stay local. The upstream licenses and credits in the root README apply.
 
@@ -19,6 +19,19 @@ For isolated ARM64 Mac replays install a native SDL2 dylib in game/build and run
 ## Starting the game
 
 Wishes opens on the game title screen. Press Start or tap to reach the main menu. **Continue** opens your manual save. **Load Autosave** shows up to ten checkpoints, newest first, with the location and local time of each save. Use Up and Down to select, Left and Right to switch pages, A to load or B to go back. You can also tap an entry. Selecting a checkpoint returns directly to the field. A later in-game save commits the restored progress to your manual save.
+
+## Build 25 · Smoother gameplay and depth ordering
+
+Actors and visible encounters use the depth of an upright plane at each screen row. The scene baker uses the counter behavior flag and collision grid in both supported map formats. It keeps the counter inside its solid footprint so a clerk can occupy the tile behind it. Rebuild and verify the layout caches before packaging.
+
+The angled camera samples adjacent ground colors near texel boundaries and smooths silhouettes after character drawing. A second pass reconstructs sloped edges at 480 × 320 for the angled field and battles. It protects the text layer from corner reconstruction and scales the result linearly for display. Menus and original camera output retain their native presentation. The simulation, input polling and audio clocks are unchanged.
+
+From ios, run these checks against the assembled game to test the two map formats, the reported center, an actor between two surfaces and the display filter.
+
+    (cd game && python3 ../tests/counters.py build/native64/DramaticShape)
+    clang -std=c17 -O1 -fsanitize=address,undefined tests/occlusion.c -o /tmp/wishes-depth
+    /tmp/wishes-depth
+    python3 tests/scaling.py
 
 ## Build 24 · Raised scenery and adaptive battles
 

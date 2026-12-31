@@ -86,9 +86,9 @@ static void light_terrain(uint16_t *pixels, struct field_atmosphere air, unsigne
             /* Warm sun-facing silhouettes, cool the first pixel at their feet.
              * A depth break smaller than a step is flat ground. */
             if (y && solid_depth[p-W]-solid_depth[p]>6.0f)
-                c=field_mix(c,0x57ff,4u-air.night/80u);
+                c=field_mix(c,0x57ff,2u-air.night/128u);
             if (x && solid_depth[p]-solid_depth[p-1]>6.0f)
-                c=field_mix(c,0x28a6,4u);
+                c=field_mix(c,0x28a6,2u);
             pixels[p]=c;
         }
     }

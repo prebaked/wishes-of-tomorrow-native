@@ -74,9 +74,6 @@ static void receive_shadows(uint16_t *pixels, const float *depth)
         }
 }
 
-/* At eye distance d, the alpha-tested card is parallel to the image plane.
- * Inverse sampling keeps single-pixel details contiguous at every distance.
- * The foot pivot is on the exact world surface shared with the scene pass. */
 static void draw_card(int index, const struct card *c, const int *group, uint16_t *pixels, float *depth)
 {
     int foot = c->y1 + 1;
@@ -93,8 +90,9 @@ static void draw_card(int index, const struct card *c, const int *group, uint16_
     int y1 = (int)fminf((float)H, ceilf(base.y - 0.5f));
     /* Let the feet meet their surface. A small eye-space pull avoids
      * quantization stripes at the foot without piercing a wall in front. */
-    float d = base.d - (c->seated ? 8.0f : 0.75f);
     for (int y = y0; y < y1; y++) {
+        float d = (index<OWNERS ? diorama_upright_depth(dz,y) : base.d)
+                  - (c->seated ? 8.0f : 0.75f);
         int sy = c->y0 + (int)floorf(((float)y + 0.5f - top) / scale);
         if ((unsigned)sy >= H)
             continue;

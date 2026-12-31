@@ -1,6 +1,19 @@
 #ifndef WISHES_FIELD_EDGES_H
 #define WISHES_FIELD_EDGES_H
 
+/* Weight only the portion of a pixel straddling a texel boundary.
+ * Keep a flat center to preserve linework and never mix water flags. */
+static inline unsigned texel_weight(float f)
+{
+    float edge=fabsf(f-0.5f)-0.19f;
+    return edge>0 ? (unsigned)(edge*51.0f+0.5f) : 0u;
+}
+
+static inline uint16_t terrain_mix(uint16_t a,uint16_t b,unsigned weight)
+{
+    return ((a|b)&0x8000u) || a==b ? a : field_mix(a,b,weight);
+}
+
 /* Estimate diagonal coverage only where two geometry silhouettes meet.
  * Never classify texture contrast alone as an edge. The sole exception
  * is the black void framing interior floors, which has no depth break.
@@ -32,7 +45,7 @@ static void smooth_silhouettes(uint16_t *pixels, int interior)
             float a=solid_depth[p+dx], b=solid_depth[p+dy];
             if (fabsf(a-b)>4.0f || fabsf(solid_depth[p+dx+dy]-a)>5.0f) continue;
             uint16_t adjacent=field_mix(source[p+dx],source[p+dy],16);
-            pixels[p]=field_mix(source[p],adjacent,9);
+            pixels[p]=field_mix(source[p],adjacent,10);
         }
     }
 }

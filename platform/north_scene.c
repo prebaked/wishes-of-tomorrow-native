@@ -261,10 +261,15 @@ static void diorama_ground(struct scene *s,unsigned tick,uint16_t *pixels)
         float d=DIORAMA_FOCAL*DIORAMA_SIN/ray_h;
         float dz,h,dx;
         diorama_unproject(0,y,d,&dx,&h,&dz);
-        int row=camera_z+(int)floorf(dz+field_dz);
+        float world_z=dz+field_dz;
+        int row=camera_z+(int)floorf(world_z);
+        float fz=world_z-floorf(world_z);
+        int step_z=fz<0.5f ? -1 : 1;
+        unsigned az=texel_weight(fz);
         for (int x=0;x<W;++x) {
             float ray=((float)x+0.5f-120.0f)/DIORAMA_FOCAL;
-            int wx=camera_x+(int)floorf(ray*d+field_dx);
+            float world_x=ray*d+field_dx;
+            int wx=camera_x+(int)floorf(world_x);
             uint16_t material=floor_at(s,wx,row);
             int pos=y*W+x;
             solid_depth[pos]=d;
@@ -291,13 +296,26 @@ static void diorama_ground(struct scene *s,unsigned tick,uint16_t *pixels)
                 }
                 solid_depth[pos]=dw;
             }
+            if (!(material&0x8000u)) {
+                float fx=world_x-floorf(world_x);
+                unsigned ax=texel_weight(fx);
+                int step_x=fx<0.5f ? -1 : 1;
+                uint16_t a=material;
+                if (ax) a=terrain_mix(a,floor_at(s,wx+step_x,row),ax);
+                if (az) {
+                    uint16_t b=floor_at(s,wx,row+step_z);
+                    if (ax) b=terrain_mix(b,floor_at(s,wx+step_x,row+step_z),ax);
+                    a=terrain_mix(a,b,az);
+                }
+                material=a;
+            }
             pixels[pos]=(uint16_t)(material&0x7fffu);
         }
     }
 }
 
 static struct scene *wild_scene;
-static float wild_depth;
+static float wild_z;
 int WishesWildProject(int x,int z,int *sx,int *sy)
 {
     if (!wild_scene) return 0;
@@ -315,18 +333,24 @@ int WishesWildProject(int x,int z,int *sx,int *sy)
     }
     struct diorama_point p=diorama_project(dx,height,dz);
     *sx=(int)floorf(p.x); *sy=(int)floorf(p.y);
-    wild_depth=p.d-0.8f;
+    wild_z=dz;
     return (int)(DIORAMA_FOCAL*256.0f/p.d);
 }
 
 int WishesWildExposed(int x,int y)
 {
-    return solid_depth[y*W+x]>=wild_depth;
+    if ((unsigned)x>=W || (unsigned)y>=H) return 0;
+    return solid_depth[y*W+x]>=diorama_upright_depth(wild_z,y)-0.8f;
 }
+
+/* Mark both projected field samples for edge-aware presentation.
+ * The frame loop clears this before each regular frame. */
+int wishes_angled_frame;
 
 static void diorama_frame(struct scene *s,unsigned tick,int fade,int colour,
                            uint16_t *pixels,const int support[128])
 {
+    wishes_angled_frame=1;
     static unsigned slow_frames;
     uint64_t start=SDL_GetPerformanceCounter();
     struct field_atmosphere air = {0};
@@ -364,7 +388,6 @@ static void diorama_frame(struct scene *s,unsigned tick,int fade,int colour,
     }
     light_terrain(pixels,air,tick);
     if (has_water) reflect_banks(pixels,tick);
-    smooth_silhouettes(pixels,air.air==AIR_STILL);
     static unsigned field_clock;
     if (!between_frames) ++field_clock;
     draw_wildlife(s,pixels,field_clock,air.night,-1,camera_x,camera_z);
@@ -403,6 +426,7 @@ static void diorama_frame(struct scene *s,unsigned tick,int fade,int colour,
         }
         pixels[p]=fade?blend((uint16_t)c,colour,fade):(uint16_t)c;
     }
+    smooth_silhouettes(pixels,air.air==AIR_STILL);
     /* Require sustained pressure before dropping the secondary particles.
      * Ignore map loading, SDL presentation and the game's speed settings. */
     if (between_frames) return;
