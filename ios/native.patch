@@ -476,6 +476,114 @@
 +void ppu_obj_sample(const struct ppu_regs *, uint16_t, struct ppu_obj_line *, unsigned);
 +
  /* Empties the line: no OBJ pixel, no OBJ window. */
+--- a/src/pokemon.c
++++ b/src/pokemon.c
+@@ -6259,17 +6259,9 @@
+     }
+ }
+
+-#define READ_PTR_FROM_TASK(taskId, dataId)                      \
+-    (void *)(                                                   \
+-    ((u16)(gTasks[taskId].data[dataId]) |                       \
+-    ((u16)(gTasks[taskId].data[dataId + 1]) << 16)))
+-
+-#define STORE_PTR_IN_TASK(ptr, taskId, dataId)                 \
+-{                                                              \
+-    gTasks[taskId].data[dataId] = (u32)(ptr);                  \
+-    gTasks[taskId].data[dataId + 1] = (u32)(ptr) >> 16;        \
+-}
+-
++// Preserve the sprite slot while the animation is waiting. A native
++// address does not fit in the two halfwords used by the GBA task.
++#define sDelaySpriteId data[0]
+ #define sAnimId    data[2]
+ #define sAnimDelay data[3]
+
+@@ -6277,7 +6269,7 @@
+ {
+     if (--gTasks[taskId].sAnimDelay == 0)
+     {
+-        LaunchAnimationTaskForFrontSprite(READ_PTR_FROM_TASK(taskId, 0), gTasks[taskId].sAnimId);
++        LaunchAnimationTaskForFrontSprite(&gSprites[gTasks[taskId].sDelaySpriteId], gTasks[taskId].sAnimId);
+         DestroyTask(taskId);
+     }
+ }
+@@ -6286,7 +6278,7 @@
+ {
+     if (--gTasks[taskId].sAnimDelay == 0)
+     {
+-        StartMonSummaryAnimation(READ_PTR_FROM_TASK(taskId, 0), gTasks[taskId].sAnimId);
++        StartMonSummaryAnimation(&gSprites[gTasks[taskId].sDelaySpriteId], gTasks[taskId].sAnimId);
+         SummaryScreen_SetAnimDelayTaskId(TASK_NONE);
+         DestroyTask(taskId);
+     }
+@@ -6334,7 +6326,7 @@
+         {
+             // Animation has delay, start delay task
+             u8 taskId = CreateTask(Task_AnimateAfterDelay, 0);
+-            STORE_PTR_IN_TASK(sprite, taskId, 0);
++            gTasks[taskId].sDelaySpriteId = (s16)(sprite - gSprites);
+             gTasks[taskId].sAnimId = gSpeciesInfo[species].frontAnimId;
+             gTasks[taskId].sAnimDelay = gSpeciesInfo[species].frontAnimDelay;
+         }
+@@ -6355,7 +6347,7 @@
+     {
+         // Animation has delay, start delay task
+         u8 taskId = CreateTask(Task_PokemonSummaryAnimateAfterDelay, 0);
+-        STORE_PTR_IN_TASK(sprite, taskId, 0);
++        gTasks[taskId].sDelaySpriteId = (s16)(sprite - gSprites);
+         gTasks[taskId].sAnimId = gSpeciesInfo[species].frontAnimId;
+         gTasks[taskId].sAnimDelay = gSpeciesInfo[species].frontAnimDelay;
+         SummaryScreen_SetAnimDelayTaskId(taskId);
+--- a/src/pokemon_sprite_visualizer.c
++++ b/src/pokemon_sprite_visualizer.c
+@@ -1643,17 +1643,9 @@
+     }
+ }
+
+-#define READ_PTR_FROM_TASK(taskId, dataId)              \
+-    (void *)(                                           \
+-    ((u16)(gTasks[taskId].data[dataId]) |               \
+-    ((u16)(gTasks[taskId].data[dataId + 1]) << 16)))
+-
+-#define STORE_PTR_IN_TASK(ptr, taskId, dataId)          \
+-{                                                       \
+-    gTasks[taskId].data[dataId] = (u32)(ptr);           \
+-    gTasks[taskId].data[dataId + 1] = (u32)(ptr) >> 16; \
+-}
+-
++// Preserve the sprite slot while the animation is waiting. A native
++// address does not fit in the two halfwords used by the GBA task.
++#define sDelaySpriteId data[0]
+ #define sAnimId    data[2]
+ #define sAnimDelay data[3]
+
+@@ -1661,7 +1653,7 @@
+ {
+     if (--gTasks[taskId].sAnimDelay == 0)
+     {
+-        LaunchAnimationTaskForFrontSprite(READ_PTR_FROM_TASK(taskId, 0), gTasks[taskId].sAnimId);
++        LaunchAnimationTaskForFrontSprite(&gSprites[gTasks[taskId].sDelaySpriteId], gTasks[taskId].sAnimId);
+         DestroyTask(taskId);
+     }
+ }
+@@ -1723,7 +1715,7 @@
+         {
+             // Animation has delay, start delay task
+             u8 taskId = CreateTask(Task_AnimateAfterDelay, 0);
+-            STORE_PTR_IN_TASK(Frontsprite, taskId, 0);
++            gTasks[taskId].sDelaySpriteId = data->frontspriteId;
+             gTasks[taskId].sAnimId = data->animIdFront;
+             gTasks[taskId].sAnimDelay = gSpeciesInfo[species].frontAnimDelay;
+         }
+@@ -1983,6 +1975,7 @@
+     }
+ }
+ #undef sDelay
++#undef sDelaySpriteId
+ #undef sAnimId
+
+ static void ReloadPokemonSprites(struct PokemonSpriteVisualizer *data)
 --- a/platform/gba_memmap.h
 +++ b/platform/gba_memmap.h
 @@ -29,18 +29,18 @@
@@ -3299,19 +3407,39 @@
  
 --- a/src/pokemon_animation.c
 +++ b/src/pokemon_animation.c
-@@ -490,9 +490,9 @@
- // By dumb luck, this is not an issue in vanilla. However,
- // changing the link order revealed this bug.
- #if MODERN || defined(BUGFIX)
+@@ -478,27 +478,17 @@
+ }
+
+ #define tState  data[0]
+-#define tPtrHi  data[1]
+-#define tPtrLo  data[2]
++#define tMonSpriteId data[1]
+ #define tAnimId data[3]
+ #define tBattlerId data[4]
+ #define tSpeciesId data[5]
+
+-// BUG: In vanilla, tPtrLo is read as an s16, so if bit 15 of the
+-// address were to be set it would cause the pointer to be read
+-// as 0xFFFFXXXX instead of the desired 0x02YYXXXX.
+-// By dumb luck, this is not an issue in vanilla. However,
+-// changing the link order revealed this bug.
+-#if MODERN || defined(BUGFIX)
 -#define ANIM_SPRITE(taskId)   ((struct Sprite *)((gTasks[taskId].tPtrHi << 16) | ((u16)gTasks[taskId].tPtrLo)))
-+#define ANIM_SPRITE(taskId) ((struct Sprite *)ios_ptr(((u32)(u16)gTasks[taskId].tPtrHi << 16) | (u16)gTasks[taskId].tPtrLo))
- #else
+-#else
 -#define ANIM_SPRITE(taskId)   ((struct Sprite *)((gTasks[taskId].tPtrHi << 16) | (gTasks[taskId].tPtrLo)))
-+#define ANIM_SPRITE(taskId) ((struct Sprite *)ios_ptr(((u32)(u16)gTasks[taskId].tPtrHi << 16) | (u16)gTasks[taskId].tPtrLo))
- #endif //MODERN || BUGFIX
- 
+-#endif //MODERN || BUGFIX
+-
++// All animation targets belong to gSprites. Keep the slot across
++// task ticks so the full native address is resolved by the array.
  static void Task_HandleMonAnimation(u8 taskId)
-@@ -527,7 +527,7 @@
+ {
+     u32 i;
+-    struct Sprite *sprite = ANIM_SPRITE(taskId);
++    struct Sprite *sprite = &gSprites[gTasks[taskId].tMonSpriteId];
+
+     if (gTasks[taskId].tState == 0)
+     {
+@@ -527,7 +517,7 @@
          // Task_HandleMonAnimation handles more than just KO animations,
          // but if the counter is non-zero then only KO animations are running.
          // This assumption is not checked.
@@ -3320,6 +3448,36 @@
              gBattleStruct->battlerKOAnimsRunning--;
          DestroyTask(taskId);
      }
+@@ -536,8 +526,7 @@
+ void LaunchAnimationTaskForFrontSprite(struct Sprite *sprite, enum AnimFunctionIDs frontAnimId)
+ {
+     u8 taskId = CreateTask(Task_HandleMonAnimation, 128);
+-    gTasks[taskId].tPtrHi = (u32)(sprite) >> 16;
+-    gTasks[taskId].tPtrLo = (u32)(sprite);
++    gTasks[taskId].tMonSpriteId = (s16)(sprite - gSprites);
+     gTasks[taskId].tAnimId = frontAnimId;
+ }
+
+@@ -554,8 +543,7 @@
+     enum AnimFunctionIDs animId;
+
+     taskId = CreateTask(Task_HandleMonAnimation, 128);
+-    gTasks[taskId].tPtrHi = (u32)(sprite) >> 16;
+-    gTasks[taskId].tPtrLo = (u32)(sprite);
++    gTasks[taskId].tMonSpriteId = (s16)(sprite - gSprites);
+
+     battler = sprite->data[0];
+     nature = GetNature(GetBattlerMon(battler));
+@@ -566,8 +554,7 @@
+ }
+
+ #undef tState
+-#undef tPtrHi
+-#undef tPtrLo
++#undef tMonSpriteId
+ #undef tAnimId
+ #undef tBattlerId
+ #undef tSpeciesId
 --- a/src/pokemon_jump.c
 +++ b/src/pokemon_jump.c
 @@ -173,6 +173,7 @@

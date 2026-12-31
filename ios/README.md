@@ -1,4 +1,4 @@
-# iOS development overlay · build 26
+# iOS development overlay · build 27
 
 The pre-change source is on ios/xd-build11-snapshot. This snapshot targets the assembly at cb7845f. The root build describes the pinned dependencies. The artwork, generated assets, game, SDL, signatures, device configuration and profiles stay local. The upstream licenses and credits in the root README apply.
 
@@ -19,6 +19,12 @@ For isolated ARM64 Mac replays install a native SDL2 dylib in game/build and run
 ## Starting the game
 
 Wishes opens on the game title screen. Press Start or tap to reach the main menu. **Continue** opens your manual save. **Load Autosave** shows up to ten checkpoints, newest first, with the location and local time of each save. Use Up and Down to select, Left and Right to switch pages, A to load or B to go back. You can also tap an entry. Selecting a checkpoint returns directly to the field. A later in-game save commits the restored progress to your manual save.
+
+## Build 27 · Move learning on ARM64
+
+Delay tasks now retain the sprite index across frames. Summary, battle, and sprite preview callbacks look up the native sprite from the same array. This preserves the full address while leaving the animation delays and task layout unchanged.
+
+After building the Mac test executable, run `python3 tests/animation_slots.py` from the iOS folder. It exercises the actual task queue for every species entry with a delayed front animation, including early cancellation and concurrent tasks. In a disposable battle, keep the move replacement screen open for several seconds before choosing a slot. Repeat and cancel. Both paths should return to battle.
 
 ## Build 26 · Furniture and edge smoothing
 
