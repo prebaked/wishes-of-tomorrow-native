@@ -219,3 +219,23 @@ int main(void) {
         assert(!state.chans[i].statusFlags && state.chans[i].other);
 }
 """)
+
+
+# Model an image whose low word is zero. All small values would be
+# relocated here if the decoder treated every operand as an address.
+check("Script literals at a 4 GiB boundary", """
+struct ScriptContext { const u8 *scriptPtr; };
+static uintptr_t ios_ptr(u32 word) { return 0x100000000UL + word; }
+""" + (src.parent / "include/constants/speaker_names.h").read_text() +
+      function("script", "ScriptPeekWord") + function("script", "ScriptReadWord") + """
+int main(void) {
+    u8 bytes[9] = {0,0,0,0,0,0x34,0x12,0x85,0};
+    for (unsigned id = 0; id < SP_NAME_COUNT; ++id) {
+        bytes[1] = id;
+        struct ScriptContext ctx = {bytes+1};
+        assert(ScriptPeekWord(&ctx) == id && ctx.scriptPtr == bytes+1);
+        assert(ScriptReadWord(&ctx) == id && ctx.scriptPtr == bytes+5);
+        assert(ScriptReadWord(&ctx) == 0x100851234UL && ctx.scriptPtr == bytes+9);
+    }
+}
+""")

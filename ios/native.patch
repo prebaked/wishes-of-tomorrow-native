@@ -4498,34 +4498,53 @@
      return FALSE;
 --- a/src/script.c
 +++ b/src/script.c
-@@ -208,22 +208,22 @@
+@@ -19,6 +19,7 @@
+ #include "constants/flags.h"
+ #include "constants/map_scripts.h"
+ #include "constants/script_commands.h"
++#include "constants/speaker_names.h"
+ #include "field_message_box.h"
+ #include "npc_portrait.h"
+
+@@ -208,22 +209,23 @@
      return value;
  }
- 
+
 -u32 ScriptReadWord(struct ScriptContext *ctx)
-+unsigned long ScriptReadWord(struct ScriptContext *ctx)
- {
-     u32 value0 = *(ctx->scriptPtr++);
-     u32 value1 = *(ctx->scriptPtr++);
-     u32 value2 = *(ctx->scriptPtr++);
-     u32 value3 = *(ctx->scriptPtr++);
+-{
+-    u32 value0 = *(ctx->scriptPtr++);
+-    u32 value1 = *(ctx->scriptPtr++);
+-    u32 value2 = *(ctx->scriptPtr++);
+-    u32 value3 = *(ctx->scriptPtr++);
 -    return (((((value3 << 8) + value2) << 8) + value1) << 8) + value0;
 -}
 -
 -u32 ScriptPeekWord(struct ScriptContext *ctx)
-+    return ios_ptr((((((value3 << 8) + value2) << 8) + value1) << 8) + value0);
+-{
+-    u32 value0 = *(ctx->scriptPtr);
+-    u32 value1 = *(ctx->scriptPtr + 1);
+-    u32 value2 = *(ctx->scriptPtr + 2);
+-    u32 value3 = *(ctx->scriptPtr + 3);
+-    return (((((value3 << 8) + value2) << 8) + value1) << 8) + value0;
++unsigned long ScriptPeekWord(struct ScriptContext *ctx)
++{
++    const u8 *p = ctx->scriptPtr;
++    u32 word = p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24);
++
++    // A null message selects the script buffer. Speaker IDs are also
++    // literals even if the image's low address range includes zero.
++    if (word == 0 || word < SP_NAME_COUNT)
++        return word;
++    return ios_ptr(word);
 +}
 +
-+unsigned long ScriptPeekWord(struct ScriptContext *ctx)
- {
-     u32 value0 = *(ctx->scriptPtr);
-     u32 value1 = *(ctx->scriptPtr + 1);
-     u32 value2 = *(ctx->scriptPtr + 2);
-     u32 value3 = *(ctx->scriptPtr + 3);
--    return (((((value3 << 8) + value2) << 8) + value1) << 8) + value0;
-+    return ios_ptr((((((value3 << 8) + value2) << 8) + value1) << 8) + value0);
++unsigned long ScriptReadWord(struct ScriptContext *ctx)
++{
++    unsigned long word = ScriptPeekWord(ctx);
++    ctx->scriptPtr += 4;
++    return word;
  }
- 
+
  void LockPlayerFieldControls(void)
 --- a/src/script_menu.c
 +++ b/src/script_menu.c
