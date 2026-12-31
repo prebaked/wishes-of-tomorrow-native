@@ -144,3 +144,39 @@ int main(void) {
     }
 }
 """)
+
+
+check("Relocated event data and speaker labels", """
+struct ScriptContext { uintptr_t word; u32 mOffset; const u8 *scriptPtr; };
+static uintptr_t ScriptReadWord(struct ScriptContext *ctx) { return ctx->word; }
+static const u8 *sVirtualBase;
+static u32 sVirtualOrigin;
+static u8 *sEventBase;
+#define SP_NAME_COUNT 1
+#define SPEAKER_TIER_DEFAULT 0
+#define WotShowSpeakerPortrait(arg) ((void)(arg))
+#define WotHideAutoPortrait() ((void)0)
+static const u8 *gSpeakerName, *gSpeakerNamesTable[] = {(const u8 *)"name"};
+static u8 sSpeakerTier, gSpeakerNameTiers[] = {2};
+""" + function("scrcmd", "ReadVirtualAddress") +
+      function("mystery_event_script", "ReadEventAddress") +
+      function("field_name_box", "SetSpeaker") + """
+int main(void) {
+    u8 data[60];
+    struct ScriptContext ctx = {0};
+    sVirtualBase = sEventBase = data;
+    sVirtualOrigin = ctx.mOffset = 0xfffffff0;
+    ctx.word = 5;
+    assert(ReadVirtualAddress(&ctx) == data + 21);
+    assert(ReadEventAddress(&ctx) == data + 21);
+    sVirtualBase = data + 24;
+    sVirtualOrigin = 12;
+    assert(ReadVirtualAddress(&ctx) == data + 17);
+    ctx.word = 0;
+    SetSpeaker(&ctx);
+    assert(gSpeakerName == gSpeakerNamesTable[0] && sSpeakerTier == 2);
+    ctx.word = (uintptr_t)data;
+    SetSpeaker(&ctx);
+    assert(gSpeakerName == data && !sSpeakerTier);
+}
+""")

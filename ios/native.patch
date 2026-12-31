@@ -821,6 +821,141 @@
  }
 
  static u8 GetMultiplayerId_(void)
+--- a/src/mystery_event_script.c
++++ b/src/mystery_event_script.c
+@@ -22,13 +22,19 @@
+ // 0x1 in FireRed, 0x2 in LeafGreen, 0x80 in Ruby, 0x100 in Sapphire
+ #define VERSION_MASK (1 << 9)
+
+-#define mScriptBase data[0]
++static u8 *sEventBase;
+ #define mOffset data[1]
+ #define mStatus data[2]
+ #define mValid data[3]
+
+ EWRAM_DATA static struct ScriptContext sMysteryEventScriptContext = {0};
+
++static u8 *ReadEventAddress(struct ScriptContext *ctx)
++{
++    u32 offset = (u32)ScriptReadWord(ctx) - ctx->mOffset;
++    return sEventBase + offset;
++}
++
+ static bool32 CheckCompatibility(u16 unk0, u32 unk1, u16 unk2, u32 version)
+ {
+     // 0x1 in English FRLG, 0x2 in English RS, 0x4 in German RS
+@@ -59,7 +65,7 @@
+ {
+     InitScriptContext(ctx, gMysteryEventScriptCmdTable, gMysteryEventScriptCmdTableEnd);
+     SetupBytecodeScript(ctx, script);
+-    ctx->mScriptBase = (u32)script;
++    sEventBase = script;
+     ctx->mOffset = 0;
+     ctx->mStatus = MEVENT_STATUS_LOAD_OK;
+     ctx->mValid = FALSE;
+@@ -211,7 +217,7 @@
+ bool8 MEScrCmd_setmsg(struct ScriptContext *ctx)
+ {
+     u8 status = ScriptReadByte(ctx);
+-    u8 *str = (u8 *)(ScriptReadWord(ctx) - ctx->mOffset + ctx->mScriptBase);
++    u8 *str = ReadEventAddress(ctx);
+     if (status == MEVENT_STATUS_FF || status == ctx->mStatus)
+         StringExpandPlaceholders(gStringVar4, str);
+     return FALSE;
+@@ -219,7 +225,7 @@
+
+ bool8 MEScrCmd_runscript(struct ScriptContext *ctx)
+ {
+-    u8 *script = (u8 *)(ScriptReadWord(ctx) - ctx->mOffset + ctx->mScriptBase);
++    u8 *script = ReadEventAddress(ctx);
+     RunScriptImmediately(script);
+     return FALSE;
+ }
+@@ -230,7 +236,7 @@
+     u8 *str;
+     const u8 *message;
+     bool32 haveBerry = IsEnigmaBerryValid();
+-    u8 *berry = (u8 *)(ScriptReadWord(ctx) - ctx->mOffset + ctx->mScriptBase);
++    u8 *berry = ReadEventAddress(ctx);
+     StringCopyN(gStringVar1, gSaveBlock1Ptr->enigmaBerry.berry.name, BERRY_NAME_LENGTH + 1);
+     SetEnigmaBerry(berry);
+     StringCopyN(gStringVar2, gSaveBlock1Ptr->enigmaBerry.berry.name, BERRY_NAME_LENGTH + 1);
+@@ -279,8 +285,8 @@
+     u8 mapGroup = ScriptReadByte(ctx);
+     u8 mapNum = ScriptReadByte(ctx);
+     u8 objectId = ScriptReadByte(ctx);
+-    u8 *script = (u8 *)(ScriptReadWord(ctx) - ctx->mOffset + ctx->mScriptBase);
+-    u8 *scriptEnd = (u8 *)(ScriptReadWord(ctx) - ctx->mOffset + ctx->mScriptBase);
++    u8 *script = ReadEventAddress(ctx);
++    u8 *scriptEnd = ReadEventAddress(ctx);
+     InitRamScript(script, scriptEnd - script, mapGroup, mapNum, objectId);
+     return FALSE;
+ }
+@@ -316,11 +322,11 @@
+     struct Pokemon pokemon;
+     u16 species;
+     u16 heldItem;
+-    u32 data = ScriptReadWord(ctx) - ctx->mOffset + ctx->mScriptBase;
++    u8 *data = ReadEventAddress(ctx);
+     void *pokemonPtr = (void *)data;
+     void *mailPtr = (void *)(data + sizeof(struct Pokemon));
+
+-    pokemon = *(struct Pokemon *)pokemonPtr;
++    memcpy(&pokemon, pokemonPtr, sizeof(pokemon));
+     species = GetMonData(&pokemon, MON_DATA_SPECIES_OR_EGG);
+
+     if (species == SPECIES_EGG)
+@@ -360,7 +366,7 @@
+ bool8 MEScrCmd_addtrainer(struct ScriptContext *ctx)
+ {
+ #if FREE_BATTLE_TOWER_E_READER == FALSE
+-    u32 data = ScriptReadWord(ctx) - ctx->mOffset + ctx->mScriptBase;
++    u8 *data = ReadEventAddress(ctx);
+     memcpy(&gSaveBlock2Ptr->frontier.ereaderTrainer, (void *)data, sizeof(gSaveBlock2Ptr->frontier.ereaderTrainer));
+     ValidateEReaderTrainer();
+     StringExpandPlaceholders(gStringVar4, gText_MysteryEventNewTrainer);
+@@ -380,8 +386,8 @@
+ bool8 MEScrCmd_checksum(struct ScriptContext *ctx)
+ {
+     int checksum = ScriptReadWord(ctx);
+-    u8 *data = (u8 *)(ScriptReadWord(ctx) - ctx->mOffset + ctx->mScriptBase);
+-    u8 *dataEnd = (u8 *)(ScriptReadWord(ctx) - ctx->mOffset + ctx->mScriptBase);
++    u8 *data = ReadEventAddress(ctx);
++    u8 *dataEnd = ReadEventAddress(ctx);
+     if (checksum != CalcByteArraySum(data, dataEnd - data))
+     {
+         ctx->mValid = FALSE;
+@@ -393,8 +399,8 @@
+ bool8 MEScrCmd_crc(struct ScriptContext *ctx)
+ {
+     int crc = ScriptReadWord(ctx);
+-    u8 *data = (u8 *)(ScriptReadWord(ctx) - ctx->mOffset + ctx->mScriptBase);
+-    u8 *dataEnd = (u8 *)(ScriptReadWord(ctx) - ctx->mOffset + ctx->mScriptBase);
++    u8 *data = ReadEventAddress(ctx);
++    u8 *dataEnd = ReadEventAddress(ctx);
+     if (crc != CalcCRC16(data, dataEnd - data))
+     {
+         ctx->mValid = FALSE;
+--- a/src/field_name_box.c
++++ b/src/field_name_box.c
+@@ -236,7 +236,7 @@
+
+ void SetSpeaker(struct ScriptContext *ctx)
+ {
+-    u32 arg = ScriptReadWord(ctx);
++    uintptr_t arg = ScriptReadWord(ctx);
+     const u8 *speaker = NULL;
+     u8 tier = SPEAKER_TIER_DEFAULT;
+
+@@ -245,7 +245,7 @@
+         speaker = gSpeakerNamesTable[arg];
+         tier = gSpeakerNameTiers[arg];
+     }
+-    else if (arg >= ROM_START && arg < ROM_END)
++    else if (arg > UINT32_MAX) // ScriptReadWord resolved an image address.
+     {
+         speaker = (const u8 *)arg;
+     }
 --- a/platform/gba_memmap.h
 +++ b/platform/gba_memmap.h
 @@ -29,18 +29,18 @@
@@ -4129,49 +4264,179 @@
          ResetTasks();
 --- a/src/scrcmd.c
 +++ b/src/scrcmd.c
-@@ -1705,7 +1705,7 @@
+@@ -73,7 +73,16 @@
+ typedef void (*NativeFunc)(struct ScriptContext *ctx);
+
+ EWRAM_DATA const u8 *gRamScriptRetAddr = NULL;
+-static EWRAM_DATA u32 sAddressOffset = 0; // For relative addressing in vgoto etc., used by saved scripts (e.g. Mystery Event)
++// Virtual addresses are serialized as 32-bit words. Only the relative
++// displacement is 32-bit. The current script can live anywhere in memory.
++static const u8 *sVirtualBase;
++static u32 sVirtualOrigin;
++
++static const u8 *ReadVirtualAddress(struct ScriptContext *ctx)
++{
++    u32 address = (u32)ScriptReadWord(ctx);
++    return sVirtualBase + (int32_t)(address - sVirtualOrigin);
++}
+ static EWRAM_DATA u16 sPauseCounter = 0;
+ static EWRAM_DATA u16 sMovingNpcId = 0;
+ static EWRAM_DATA u16 sMovingNpcMapGroup = 0;
+@@ -245,39 +254,40 @@
+
+ bool8 ScrCmd_setvaddress(struct ScriptContext *ctx)
+ {
+-    u32 addr1 = (u32)ctx->scriptPtr - 1;
+-    u32 addr2 = ScriptReadWord(ctx);
+-
+-    Script_RequestEffects(SCREFF_V1);
+-
+-    sAddressOffset = addr2 - addr1;
++    const u8 *base = ctx->scriptPtr - 1;
++    u32 origin = (u32)ScriptReadWord(ctx);
++
++    Script_RequestEffects(SCREFF_V1);
++
++    sVirtualBase = base;
++    sVirtualOrigin = origin;
+     return FALSE;
+ }
+
+ bool8 ScrCmd_vgoto(struct ScriptContext *ctx)
+ {
+-    u32 addr = ScriptReadWord(ctx);
+-
+-    Script_RequestEffects(SCREFF_V1);
+-
+-    ScriptJump(ctx, (u8 *)(addr - sAddressOffset));
++    const u8 *addr = ReadVirtualAddress(ctx);
++
++    Script_RequestEffects(SCREFF_V1);
++
++    ScriptJump(ctx, addr);
+     return FALSE;
+ }
+
+ bool8 ScrCmd_vcall(struct ScriptContext *ctx)
+ {
+-    u32 addr = ScriptReadWord(ctx);
+-
+-    Script_RequestEffects(SCREFF_V1);
+-
+-    ScriptCall(ctx, (u8 *)(addr - sAddressOffset));
++    const u8 *addr = ReadVirtualAddress(ctx);
++
++    Script_RequestEffects(SCREFF_V1);
++
++    ScriptCall(ctx, addr);
+     return FALSE;
+ }
+
+ bool8 ScrCmd_vgoto_if(struct ScriptContext *ctx)
+ {
+     u8 condition = ScriptReadByte(ctx);
+-    const u8 *ptr = (const u8 *)(ScriptReadWord(ctx) - sAddressOffset);
++    const u8 *ptr = ReadVirtualAddress(ctx);
+
+     Script_RequestEffects(SCREFF_V1);
+
+@@ -289,7 +299,7 @@
+ bool8 ScrCmd_vcall_if(struct ScriptContext *ctx)
+ {
+     u8 condition = ScriptReadByte(ctx);
+-    const u8 *ptr = (const u8 *)(ScriptReadWord(ctx) - sAddressOffset);
++    const u8 *ptr = ReadVirtualAddress(ctx);
+
+     Script_RequestEffects(SCREFF_V1);
+
+@@ -1705,7 +1715,7 @@
      Script_RequestEffects(SCREFF_V1 | SCREFF_HARDWARE);
- 
+
      if (msg == NULL)
 -        msg = (const u8 *)ctx->data[0];
 +        msg = (const u8 *)ios_ptr(ctx->data[0]);
      ShowFieldMessage(msg);
      return FALSE;
  }
-@@ -1717,7 +1717,7 @@
+@@ -1717,7 +1727,7 @@
      Script_RequestEffects(SCREFF_V1 | SCREFF_HARDWARE);
- 
+
      if (msg == NULL)
 -        msg = (const u8 *)ctx->data[0];
 +        msg = (const u8 *)ios_ptr(ctx->data[0]);
      ShowPokenavFieldMessage(msg);
      return FALSE;
  }
-@@ -1729,7 +1729,7 @@
+@@ -1729,7 +1739,7 @@
      Script_RequestEffects(SCREFF_V1 | SCREFF_HARDWARE);
- 
+
      if (msg == NULL)
 -        msg = (const u8 *)ctx->data[0];
 +        msg = (const u8 *)ios_ptr(ctx->data[0]);
      gTextFlags.autoScroll = TRUE;
      gTextFlags.forceMidTextSpeed = TRUE;
      ShowFieldAutoScrollMessage(msg);
-@@ -1744,7 +1744,7 @@
+@@ -1744,7 +1754,7 @@
      Script_RequestEffects(SCREFF_V1 | SCREFF_HARDWARE);
- 
+
      if (msg == NULL)
 -        msg = (const u8 *)ctx->data[0];
 +        msg = (const u8 *)ios_ptr(ctx->data[0]);
      LoadMessageBoxAndBorderGfx();
      DrawDialogueFrame(0, TRUE);
      AddTextPrinterParameterized(0, FONT_NORMAL, msg, 0, 1, 0, NULL);
-@@ -3366,7 +3366,7 @@
+@@ -2110,11 +2120,11 @@
+
+ bool8 ScrCmd_vmessage(struct ScriptContext *ctx)
+ {
+-    u32 msg = ScriptReadWord(ctx);
+-
+-    Script_RequestEffects(SCREFF_V1 | SCREFF_HARDWARE);
+-
+-    ShowFieldMessage((u8 *)(msg - sAddressOffset));
++    const u8 *msg = ReadVirtualAddress(ctx);
++
++    Script_RequestEffects(SCREFF_V1 | SCREFF_HARDWARE);
++
++    ShowFieldMessage(msg);
+     return FALSE;
+ }
+
+@@ -2256,7 +2266,7 @@
+
+ bool8 ScrCmd_vbuffermessage(struct ScriptContext *ctx)
+ {
+-    const u8 *ptr = (u8 *)(ScriptReadWord(ctx) - sAddressOffset);
++    const u8 *ptr = ReadVirtualAddress(ctx);
+
      Script_RequestEffects(SCREFF_V1);
- 
+
+@@ -2267,13 +2277,11 @@
+ bool8 ScrCmd_vbufferstring(struct ScriptContext *ctx)
+ {
+     u8 stringVarIndex = ScriptReadByte(ctx);
+-    u32 addr = ScriptReadWord(ctx);
+-
+-    Script_RequestEffects(SCREFF_V1);
+-
+-    const u8 *src = (u8 *)(addr - sAddressOffset);
+-    u8 *dest = sScriptStringVars[stringVarIndex];
+-    StringCopy(dest, src);
++    const u8 *addr = ReadVirtualAddress(ctx);
++
++    Script_RequestEffects(SCREFF_V1);
++
++    StringCopy(sScriptStringVars[stringVarIndex], addr);
+     return FALSE;
+ }
+
+@@ -3366,7 +3374,7 @@
+     Script_RequestEffects(SCREFF_V1);
+
      if (msg == NULL)
 -        msg = (u8 *)ctx->data[0];
 +        msg = (u8 *)ios_ptr(ctx->data[0]);
- 
+
      gSpecialVar_0x8004 = GetStringWidth(FONT_BRAILLE, msg, -1);
      return FALSE;
 --- a/src/script.c
