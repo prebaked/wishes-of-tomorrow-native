@@ -1898,7 +1898,7 @@
  #undef tFramesToWait
  #undef tControllerFunc_1
 -#undef tControllerFunc_2
- 
+
  static void SpriteCB_FreePlayerSpriteLoadMonSprite(struct Sprite *sprite)
  {
 --- a/src/battle_factory_screen.c
